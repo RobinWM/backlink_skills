@@ -87,9 +87,11 @@ Run Item 状态描述本次执行尝试的结果；Submission 状态描述 Produ
 
 `blocked_missing_verified_data` 只适用于页面明确要求且无法从已验证来源取得的独立事实，例如身份、联系方式、所有权、价格或法律信息。目录表单中的描述、Introduction、FAQ、Use Cases、标签和类别可以从 `productDescription`/`productMarkdown` 真实改写或按语义映射；专用字段为空本身不是阻塞理由。
 
-## 内容编辑器 no-action
+## 内容编辑器：博客站可发文 vs no-action
 
-以下入口只记录观察结果，不得填写、预填、保存草稿、提交、发布或自动交给人工继续写作：
+Brennan 2026-12-25：博客站以后直接发文。已确认的博客站文章/博客发布入口（`blog_post`）是可执行入口：撰写一篇并 Publish/Submit 一次后，按观察到的真实结果映射为既有 submission status（如 `published`、`awaiting_approval`、`submitted`、`submission_outcome_unknown`），不得发明新状态，也不得再走下方 no-action / `ineligible` 捷径。`contentSurface` 记为 `blog_post`。区分规则见 [entry-and-content-routing.md](entry-and-content-routing.md)。
+
+以下入口仍只记录观察结果，不得填写、预填、保存草稿、提交、发布或自动交给人工继续写作：
 
 ```text
 short note — no action
@@ -97,7 +99,16 @@ long post — no action
 unknown — no action
 ```
 
-只有内容编辑器的站点使用：
+适用范围：
+
+- 短贴 / 短 note（`short_note` → `short_note_no_action`）；
+- 非博客站长文 / Guest Post 投稿台（`long_post` → `long_post_no_action`）；
+- 论坛、社区讨论、版块发帖（保持 no-action，不得当作 `blog_post`）；
+- 无法确认的内容编辑器（`unknown_content_editor` → `unknown_no_action`）。
+
+目录收录表单中的长 `Description` / `Introduction` 仍是 `directory_listing`，不适用本节。
+
+仅上述仍属 no-action 的内容编辑器站点使用：
 
 ```text
 Run Item status  = completed
@@ -105,8 +116,7 @@ submissionStatus = ineligible
 exactResult      = 内容编辑器入口，属于 no-action，不填写不提交
 ```
 
-页面显示 `Post`、`Publish` 或 `Submit` 不会改变该规则。不要将内容编辑器误分类为 `unavailable` 或 `submission_failed`。
-
+页面显示 `Post`、`Publish` 或 `Submit` 不会把短贴、论坛、非博客长文或未知编辑器变成可执行入口。不要将 no-action 内容编辑器误分类为 `unavailable` 或 `submission_failed`。
 ## 站内去重证据
 
 执行表单、Claim 或任何最终动作前，必须在现有 `evidenceReference` 中保存站内去重证据。最低内容包括：

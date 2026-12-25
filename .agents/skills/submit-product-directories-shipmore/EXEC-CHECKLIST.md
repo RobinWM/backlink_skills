@@ -20,7 +20,7 @@
 - [ ] Product、Directory、当前已登录会话和当前提交路由已核对；无需将登录账号邮箱与 `productContactEmail` 比对；
 - [ ] 既有 `submissionStatus` 不属于禁止盲目重投的状态；
 - [ ] 入口已经从首页、导航、页脚、站内搜索或真实控件确认；
-- [ ] 入口类型已分类为目录表单、产品资料页、claim listing、内容编辑器或官方联系邮件；
+- [ ] 入口类型已分类为目录表单、产品资料页、claim listing、博客站发文（`blog_post`）、内容编辑器或官方联系邮件；
 - [ ] 站内重复查询已完成，且候选结果已核对实际出站 URL；
 - [ ] `evidenceReference` 已引用入口和重复检查证据；
 - [ ] 未选择未经授权的付费、推广、DNS、额外站点编辑或其他法律/财务动作；Shipmore outbound-link endpoint 完成的 reciprocal/backlink 不属于“未经授权互链”；
@@ -34,7 +34,9 @@
 - [ ] 表单字段来自已验证 Product 数据，必填字段没有猜测值；
 - [ ] 最终动作只计划执行一次；agent-browser 将通过 adapter `final-click`，ego-browser 将先执行 `browser_action_guard.py final-begin` 再执行一次最终动作；当前 runItemId + actionType 不存在已有 final-action journal。
 
-### 内容编辑器阻断
+### 内容编辑器阻断与博客站例外
+
+已确认的博客站文章/博客发布入口（`blog_post`，Brennan 2026-12-25）不在阻断范围内：去重通过后撰写一篇并执行一次 Publish/Submit，按观察结果使用既有 submission status，不得发明新状态，也不得记为 `long_post_no_action` / `ineligible`。
 
 如果入口属于以下任一分类，必须停止该站内容动作并记录 no-action：
 
@@ -44,7 +46,9 @@ long post — no action
 unknown — no action
 ```
 
-不得填写内容、保存草稿、提交、发布或自动继续人工写作。只有内容编辑器的站点使用 `ineligible`。
+适用范围：短贴/短 note；非博客站长文或 Guest Post 投稿台；论坛/社区讨论发帖；无法确认的内容编辑器。不得把这些误判为 `blog_post`。目录收录表单的长 Description/Introduction 仍是 `directory_listing`，不适用本节。
+
+不得对上述 no-action 入口填写内容、保存草稿、提交、发布或自动继续人工写作。只有这些仍属 no-action 的内容编辑器站点使用 `ineligible`。
 
 ### 站内去重证据最低要求
 

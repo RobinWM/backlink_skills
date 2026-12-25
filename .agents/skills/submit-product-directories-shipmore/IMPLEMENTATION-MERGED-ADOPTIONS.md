@@ -31,7 +31,7 @@ Badge 验证补充：当站点的 Badge 校验实际等价于检查 Product 首�
 ### merged 可借鉴的能力
 
 - 站内固定查询集和实际出站 URL 去重；
-- 短贴、长文和未知内容编辑器的 no-action 分类；
+- 短贴、非博客长文和未知内容编辑器的 no-action 分类；已确认博客站发文入口（`blog_post`）改为直接写一篇并发布；
 - 官方 Contact 邮件作为独立执行渠道；
 - 最终动作前后检查单；
 - agent-browser 页面失败的假设、最小只读诊断和受控重试；
@@ -79,7 +79,7 @@ claim
 2. 目录表单、产品资料页、claim listing、内容编辑器和 Contact 邮件分开分类。
 3. 站内重复检查必须覆盖规范 URL、裸域名、品牌/产品名和标题变体。
 4. 候选结果必须打开并核对实际出站 URL，不能只凭标题判断重复。
-5. 内容编辑器分类为 `short note — no action`、`long post — no action` 或 `unknown — no action` 时，立即停止该站的内容动作。
+5. 内容编辑器分类为 `short note — no action`、非博客站的 `long post — no action` 或 `unknown — no action` 时，立即停止该站的内容动作；已确认的博客站文章/博客发布入口（`blog_post`）继续写一篇并发布（Brennan 2026-12-25）。论坛/讨论保持 no-action。
 
 这一阶段只使用现有 Shipmore 的 `exactResult`、`evidenceReference` 和状态字段，不引入本地队列。
 
@@ -145,7 +145,7 @@ inconclusive_user_authorized_direct_attempt
 
 ### 阶段四：增加内容面 no-action 分类
 
-实施状态：已完成后端字段和校验。`product_directory.content_surface` 默认 `not_applicable`；no-action 内容面只能以 `ineligible` 完成，不能进入表单或发布流程。
+实施状态：已完成后端字段和校验。`product_directory.content_surface` 默认 `not_applicable`；no-action 内容面只能以 `ineligible` 完成，不能进入表单或发布流程。Brennan 2026-12-25 起：已确认的博客站文章/博客发布入口（`blog_post`）改为可执行，写一篇并发布，结果使用既有 submission status。
 
 在 Directory 观察结果或 evidence 中增加内容面分类：
 
@@ -153,6 +153,7 @@ inconclusive_user_authorized_direct_attempt
 directory_listing
 product_profile
 claim_listing
+blog_post
 short_note
 long_post
 unknown_content_editor
@@ -167,7 +168,9 @@ long post — no action
 unknown — no action
 ```
 
-建议第一版映射为：
+短贴、论坛/讨论、非博客站长文/Guest Post 投稿台、无法确认的编辑器仍属 no-action。目录长 Description/Introduction 仍是 `directory_listing`。`blog_post` 不在此列。
+
+建议第一版 no-action 映射为：
 
 ```text
 Run Item status: completed
@@ -176,7 +179,6 @@ exactResult: content surface classified as no-action
 ```
 
 如果业务需要统计这类入口，再增加单独的 `contentSurfaceOutcome` 字段；不要把它伪装成 `unavailable` 或 `submission_failed`。
-
 ### 阶段五：增加官方 Contact 邮件渠道
 
 实施状态：已完成第一版后端契约。已增加 `actionChannel`、官方联系人证据、Gmail 发送次数/回执和两个邮件专用状态；发送动作仍由授权 worker 执行，Shipmore 只保存状态和受控证据引用。
@@ -266,7 +268,7 @@ Gmail Send
 1. `web_form` 与邮件状态互斥；
 2. 同一 Product/目标域名/Contact 路由不能发送第二封邮件；
 3. Gmail 结果不明时不能重发；
-4. `short_note`、`long_post` 和未知内容编辑器不进入表单执行；
+4. `short_note`、非博客站 `long_post`、论坛/讨论和未知内容编辑器不进入表单执行；已确认 `blog_post` 写一篇并发布；
 5. URL 变体和实际出站 URL重复时被识别；
 6. 租约失效后不能 Complete；
 7. mandatory backlink 只能通过精确 hostname/path 匹配；
