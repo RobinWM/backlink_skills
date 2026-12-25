@@ -23,6 +23,7 @@
 directory_listing
 product_profile
 claim_listing
+blog_post
 short_note
 long_post
 unknown_content_editor
@@ -34,6 +35,7 @@ official_contact_email
 - `directory_listing`：目录收录表单，目标是公开展示产品规范 URL；
 - `product_profile`：产品/工具资料页表单，目标是创建或更新产品资料；
 - `claim_listing`：认领已有产品列表，必须另行确认认领动作授权；
+- `blog_post`：已确认的**博客站**文章/博客发布入口（Brennan 2026-12-25：博客站以后直接发文）。worker 基于已验证 Product 事实撰写**一篇**文章并执行一次 Publish/Submit；结果按实际观察映射为 `published` / `awaiting_approval` / `submitted` / `submission_outcome_unknown` 等既有状态，不得发明新 submission status；
 - `official_contact_email`：目标站官方 Contact、投稿、资源推荐或合作页面提供的一对一联系邮箱。
 
 ### 禁止自动执行的内容入口
@@ -46,13 +48,41 @@ long post — no action
 unknown — no action
 ```
 
-- `short_note`：短贴、简短动态或短消息编辑器；
-- `long_post`：文章、博客、Guest Post 或长文编辑器；
-- `unknown_content_editor`：无法确认是目录资料页还是内容编辑器的入口。
+- `short_note`：短贴、简短动态、短消息或微博客式编辑器；Complete 时使用 `short_note_no_action`；
+- `long_post`：非博客站的长文、Guest Post 投稿台，或无法归入已确认博客站发文入口的长文编辑器；Complete 时使用 `long_post_no_action`；
+- `unknown_content_editor`：无法确认是目录资料页、博客站发文入口还是其他内容编辑器的入口；Complete 时使用 `unknown_no_action`。
 
-目录收录表单中的 `Description`、`Introduction`、FAQ、Use Cases 或其他产品说明字段，仍属于 `directory_listing`，即使字段要求 Markdown 或较长篇幅。只有独立的文章、Guest Post、短贴或动态发布编辑器才使用 `long_post_no_action`、`short_note_no_action` 或 `unknown_no_action`；不能因为表单出现 `Publish` 或要求长文案，就把目录收录误分类为内容编辑器。
+**论坛 / 社区讨论**（论坛发帖、版块线程、社区问答、讨论区回复等）一律保持原 no-action 规则：按实际形态归入 `short_note` 或 `long_post`（或无法确认时用 `unknown_content_editor`），不得当作 `blog_post` 发文。
 
-只有内容编辑器的站点，结果分类为 `ineligible`，不能分类为 `unavailable` 或 `submission_failed`。页面上的 `Post`、`Publish` 或 `Submit` 按钮不构成例外。
+### 博客站与相邻类型的区分
+
+只有同时满足以下条件，才可将入口分类为可执行的 `blog_post`：
+
+1. 目标站本身是博客站 / 文章发布站（以文章流、Blog、Articles、Posts 为主要内容形态），而不是目录收录站、产品墙、论坛或短贴社区；
+2. 当前入口是该站原生的文章/博客撰写与发布界面（如 New Post、Write Article、Blog Editor、Create Post），包含标题与正文类字段，目标是发布一篇文章；
+3. 不是短贴/动态编辑器（`short_note`），不是论坛/讨论发帖，也不是无法确认类型的编辑器（`unknown_content_editor`）。
+
+不得把以下情况误判为 `blog_post`：
+
+- 短贴、短 note、状态更新 → `short_note` → `short_note_no_action`；
+- 论坛、社区线程、讨论区 → 保持 no-action（见上）；
+- 入口类型无法安全确认 → `unknown_content_editor` → `unknown_no_action`；
+- 目录收录表单中的 `Description`、`Introduction`、FAQ、Use Cases 或其他产品说明字段 → 仍属于 `directory_listing`，即使字段要求 Markdown 或较长篇幅；不能因为表单出现 `Publish` 或要求长文案，就把目录收录误分类为内容编辑器。
+
+非博客站的独立 Guest Post / 长文投稿入口仍使用 `long_post` → `long_post_no_action`，不得因为“也是长文”就改判为博客站直接发文。
+
+### no-action 完成映射
+
+对仍属 no-action 的内容编辑器站点，结果分类为 `ineligible`，不能分类为 `unavailable` 或 `submission_failed`。页面上的 `Post`、`Publish` 或 `Submit` 按钮不构成例外。Complete 示例：
+
+```text
+Run Item status  = completed
+submissionStatus = ineligible
+contentSurface   = short_note_no_action | long_post_no_action | unknown_no_action
+exactResult      = 内容编辑器入口，属于 no-action，不填写不提交
+```
+
+对已确认的 `blog_post`，不得使用上述 no-action / `ineligible` 捷径；写一篇并发布后，按观察到的真实结果选用既有 submission status，`contentSurface` 记为 `blog_post`。
 
 ## 站内重复检查
 
@@ -65,6 +95,8 @@ unknown — no action
 5. 从候选标题发现的词序、空格、连字符和大小写变体。
 
 还要检查可用的账号后台、近期列表和分类列表。每个候选结果都必须打开或读取实际出站 URL，再与规范 URL 和域名进行归一化比对。标题相同或不同都不能单独作为重复结论。
+
+对 `blog_post`，站内去重仍须在撰写前完成：若站内已有指向规范 Product URL/域名的等价文章或列表，使用 `duplicate_no_action`，不得再发第二篇。
 
 ### 观察结果
 
@@ -85,11 +117,11 @@ unknown — no action
 
 入口发现和站内去重必须发生在以下动作之前：
 
-- 登录或注册（仅为目录认证而必需的登录除外）；
-- 填写产品字段；
+- 登录或注册（仅为目录认证或博客站发文认证而必需的登录除外）；
+- 填写产品字段或撰写博客正文；
 - 上传素材；
 - 保存草稿；
 - 接受非必需协议或订阅；
 - Submit、Publish、Claim 或发送官方邮件。
 
-站内搜索已确认重复、入口属于 no-action 内容编辑器或入口类型无法安全确认时，停止该站并保留当前页面和 evidence reference。不要为了获得更清晰的结果而反复提交或创建第二个账号。
+站内搜索已确认重复、入口属于 no-action 内容编辑器（短贴、非博客长文、论坛/讨论、未知编辑器）或入口类型无法安全确认时，停止该站并保留当前页面和 evidence reference。不要为了获得更清晰的结果而反复提交或创建第二个账号。已确认的 `blog_post` 不在此停止范围内：去重通过后继续撰写一篇并发布。

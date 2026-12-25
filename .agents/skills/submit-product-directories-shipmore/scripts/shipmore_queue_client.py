@@ -63,6 +63,7 @@ CONTENT_SURFACES = [
     'directory_listing',
     'product_profile',
     'claim_listing',
+    'blog_post',
     'short_note_no_action',
     'long_post_no_action',
     'unknown_no_action',

@@ -154,3 +154,48 @@ def test_complete_exact_result_requires_human_readable_reason():
     assert "Contact Form 7 发信失败，提交未成功【" in worker
     assert "不得把原始邮箱、电话、密码、OTP、magic link、Cookie" in skill
     assert "密码" in routing and "OTP" in routing and "Cookie" in routing
+
+
+def test_blog_sites_publish_directly_without_long_post_no_action():
+    """Brennan 2026-12-25: blog sites publish one post; other content editors stay no-action."""
+    skill = SKILL_MD.read_text(encoding="utf-8")
+    entry = (SKILL_ROOT / "references" / "entry-and-content-routing.md").read_text(encoding="utf-8")
+    status = (SKILL_ROOT / "references" / "status-mapping.md").read_text(encoding="utf-8")
+    worker = (SKILL_ROOT / "references" / "worker-loop.md").read_text(encoding="utf-8")
+    checklist = (SKILL_ROOT / "EXEC-CHECKLIST.md").read_text(encoding="utf-8")
+    client = (SKILL_ROOT / "scripts" / "shipmore_queue_client.py").read_text(encoding="utf-8")
+
+    for text in (skill, entry, status, worker, checklist):
+        assert "blog_post" in text
+        assert "Brennan 2026-12-25" in text or "博客站以后直接发文" in text
+
+    assert "`blog_post`：已确认的**博客站**文章/博客发布入口" in entry
+    assert "撰写**一篇**文章并执行一次 Publish/Submit" in entry
+    assert "不得发明新 submission status" in entry
+    assert "contentSurface` 记为 `blog_post`" in entry
+
+    # Remaining no-action cases must stay explicit
+    assert "short note — no action" in entry
+    assert "long post — no action" in entry
+    assert "unknown — no action" in entry
+    assert "论坛 / 社区讨论" in entry
+    assert "short_note_no_action" in entry
+    assert "long_post_no_action" in entry
+    assert "unknown_no_action" in entry
+    assert "目录收录表单中的 `Description`、`Introduction`" in entry
+    assert "仍属于 `directory_listing`" in entry
+
+    assert "博客站可发文 vs no-action" in status
+    assert "不得发明新状态" in status
+    assert "论坛、社区讨论、版块发帖（保持 no-action" in status
+
+    assert "不得判 `long_post_no_action`" in worker
+    assert "论坛/讨论" in worker
+
+    assert "博客站例外" in checklist
+    assert "不得记为 `long_post_no_action` / `ineligible`" in checklist
+
+    assert "'blog_post'," in client
+    assert "'long_post_no_action'," in client
+    assert "'short_note_no_action'," in client
+    assert "'unknown_no_action'," in client
