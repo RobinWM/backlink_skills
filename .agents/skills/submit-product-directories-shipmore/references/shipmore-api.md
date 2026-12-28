@@ -47,7 +47,7 @@ Content-Type: application/json
   "workerId": "<stable-worker-id>",
   "leaseSeconds": 300,
   "hostId": "<optional-persistent-worker-instance-id>",
-  "provider": "ego-browser | agent-browser",
+  "provider": "ego-browser | default | agent-browser",
   "claimPhase": "auto | regular | closing"
 }
 ```

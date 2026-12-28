@@ -1,0 +1,59 @@
+# default（AI Agent 自带浏览器）运行规范
+
+本文件定义 `BACKLINK_BROWSER_PROVIDER=default` 的执行路径，表示直接使用当前 AI Agent 运行时自带的浏览器（例如 T3 Code 内置 `preview_*` 浏览器、或其他宿主 Agent 内置浏览器工具）执行目录页面交互。业务判断仍由 Codex 和 Shipmore 状态机完成。
+
+## 1. 适用范围
+
+- `default` 表示复用当前 AI Agent 自身内置的浏览器能力，无需额外安装或切换 `ego-browser` / `agent-browser`。
+- 同一个 Run Item 在第一次浏览器动作前锁定为 `default` 后，直到 Complete 都不得中途切换到 `ego-browser` 或 `agent-browser`。
+- `default` provider 不读取 `BACKLINK_AGENT_BROWSER_AUTH_STATE` auth seed，直接使用当前 Agent 内置浏览器自身的已授权会话或持久化 profile。
+
+```text
+BACKLINK_BROWSER_PROVIDER=default
+```
+
+## 2. Provider 锁定
+
+claim 成功后、打开页面前执行：
+
+```bash
+python3 scripts/browser_action_guard.py select --run-item-id <runItemId> --provider default
+```
+
+## 3. 标签页与配额约束
+
+1. 每个 Run Item 使用独立标签页完成目录页面、登录/OAuth、邮箱验证输入、表单、上传、最终动作和结果检查；
+2. 单 Run Item 活动页默认上限为 **10**（`SHIPMORE_MAX_ACTIVE_TABS=10`），登录弹窗、Gmail 辅助页、查重页等均计入配额；用完后及时关闭辅助页，可用 `python3 scripts/browser_action_guard.py tab-budget --tabs-json '<json>'` 检查配额与可安全回收的辅助页；
+3. 页面导航、弹窗、OAuth 返回或验证完成后，必须重新读取最新实时页面 snapshot/状态，不复用旧定位器。
+
+## 4. Lease mutation gate
+
+每一次可变浏览器操作之前，必须执行：
+
+```bash
+python3 scripts/browser_action_guard.py mutation-check --run-item-id <runItemId>
+```
+
+包括但不限于：导航后填表、选择、勾选、上传、登录/OAuth 确认、触发验证邮件、保存草稿以及最终动作。guard 失败时立即停止。
+
+## 5. 最终动作与留证
+
+Submit、Publish、Claim、Gmail Send 仍严格只能执行一次：
+
+1. 点击前采集当前 URL、可见文本基线及网络状态，并执行：
+   ```bash
+   python3 scripts/browser_action_guard.py final-begin --run-item-id <runItemId> --action-type submit
+   ```
+   （配置 API 凭据时默认同步向服务端申请跨主机 `prepare_final_action` 原子 fence，并返回稳定 `completionEventId`。）
+2. 通过 Agent 自带浏览器执行**一次**最终点击；派发后标记：
+   ```bash
+   python3 scripts/browser_action_guard.py final-dispatched --run-item-id <runItemId> --action-type submit
+   ```
+3. 调用 `browser_action_guard.py final-evaluate` 评估点击前后文本与新增业务请求：仅确认纯前端校验拦截且业务请求数为 0、URL 未变、监听完整时才释放 fence 修表重填（总交互上限 4 次，复用同一 `completionEventId`）；否则保留 fence，读取站方真实回执后再调用 `final-resolve --outcome confirmed|outcome_unknown|rejected`。
+4. Complete 时复用 journal 的 `completionEventId`。
+
+## 6. 认证、隐私与安全边界
+
+- 认证业务顺序完全遵循 [account-authentication.md](account-authentication.md)。
+- 遇到登录或人工验证（CAPTCHA / Turnstile）且内置浏览器支持实时共享画面时，可交由用户在界面直接完成，随后回到原标签页核验站方真实状态再继续。
+- 严禁绕过 CAPTCHA、Turnstile 或访问控制；严禁把邮箱、密码、OTP、magic link、Cookie 或 token URL 写入日志、截图或 Shipmore evidence。

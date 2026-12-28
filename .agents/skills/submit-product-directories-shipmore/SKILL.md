@@ -46,7 +46,7 @@ description: Shipmore 驱动的产品目录提交 worker。消费 Shipmore Queue
 - 后续跟进调度；
 - 提供给目录表单使用的已验证 Product 事实和有效提交身份。
 
-本 Skill 只对持有有效租约期间观察和操作浏览器的行为负责。浏览器执行由 `BACKLINK_BROWSER_PROVIDER` 在 Run Item 开始前选择，默认 `ego-browser`，可显式选择 `agent-browser`。同一个 Run Item 一旦锁定 provider，就不得中途切换。所有网页、登录、表单、验证码交接、站点原生验证、截图和已授权 Gmail 网页操作都必须通过已锁定 provider 完成；Google 托管邮箱验证邮件读取仍优先使用已授权的 `gws`。Queue API/CLI 只用于 Shipmore 任务领取、heartbeat、outbound-link 注册和状态回写。
+本 Skill 只对持有有效租约期间观察和操作浏览器的行为负责。浏览器执行由 `BACKLINK_BROWSER_PROVIDER` 在 Run Item 开始前选择，默认 `ego-browser`，可显式选择 `default`（使用当前 AI Agent 自带浏览器，如 T3 Code 内置 `preview_*` 浏览器）或 `agent-browser`。同一个 Run Item 一旦锁定 provider，就不得中途切换。所有网页、登录、表单、验证码交接、站点原生验证、截图和已授权 Gmail 网页操作都必须通过已锁定 provider 完成；Google 托管邮箱验证邮件读取仍优先使用已授权的 `gws`。Queue API/CLI 只用于 Shipmore 任务领取、heartbeat、outbound-link 注册和状态回写。
 
 绝不要创建并行 Markdown 队列、本地队列游标或第二份规范提交记录。
 
@@ -58,7 +58,7 @@ description: Shipmore 驱动的产品目录提交 worker。消费 Shipmore Queue
 BACKLINK_APP_URL=https://shipmore.app
 SHIPMORE_API_KEY=<personal dashboard API key>
 BACKLINK_WORKER_ID=<stable worker alias; managed runtime may generate a persistent unique ID>
-BACKLINK_BROWSER_PROVIDER=ego-browser|agent-browser  # default ego-browser
+BACKLINK_BROWSER_PROVIDER=ego-browser|default|agent-browser  # default ego-browser; default uses AI agent built-in browser
 BACKLINK_EGO_BROWSER_SKILL=<optional local ego-browser SKILL.md path>
 BACKLINK_AGENT_BROWSER_AUTH_STATE=<optional secure path to Chrome-exported auth seed>
 AGENT_BROWSER_ENCRYPTION_KEY=<required 64-hex production key>
@@ -89,13 +89,13 @@ SHIPMORE_DEBUG_IGNORE_HISTORY=0|1  # debug only; default 1
 
 **按条件读取**
 
-- 只读取已锁定 provider 对应的 [references/agent-browser-runtime.md](references/agent-browser-runtime.md) 或 [references/ego-browser-runtime.md](references/ego-browser-runtime.md)。
+- 只读取已锁定 provider 对应的 [references/agent-browser-runtime.md](references/agent-browser-runtime.md)、[references/ego-browser-runtime.md](references/ego-browser-runtime.md) 或 [references/default-browser-runtime.md](references/default-browser-runtime.md)。
 - 登录、注册、邮箱验证或 magic link 时读取 [references/account-authentication.md](references/account-authentication.md)。
 - 需要确认提交入口、站内去重或内容类型时读取 [references/entry-and-content-routing.md](references/entry-and-content-routing.md)。
 - 运行 worker pool 时读取 [references/parallel-execution.md](references/parallel-execution.md)。
 - 处理生产边界或尚未解决的加固问题时读取 [references/production-hardening.md](references/production-hardening.md)。
 
-浏览器前置要求：先读取 [references/browser-control-routing.md](references/browser-control-routing.md)，随后按 provider 读取 [references/agent-browser-runtime.md](references/agent-browser-runtime.md) 或 [references/ego-browser-runtime.md](references/ego-browser-runtime.md)。claim 后先用 `scripts/browser_action_guard.py select --run-item-id <id> --provider <provider>` 锁定 provider。`ego-browser` 为默认 provider；`agent-browser` 可显式选择，仍固定为 0.38.1 并执行 adapter preflight。整个 Run Item 不得切换 provider，也不得转到 browser-harness、CUA、Playwright、Chrome DevTools MCP、Browser Use 或共享的人类 Chrome。账号类阻塞若需要换 provider，必须创建新的 Run / Run Item。
+浏览器前置要求：先读取 [references/browser-control-routing.md](references/browser-control-routing.md)，随后按 provider 读取 [references/agent-browser-runtime.md](references/agent-browser-runtime.md)、[references/ego-browser-runtime.md](references/ego-browser-runtime.md) 或 [references/default-browser-runtime.md](references/default-browser-runtime.md)。claim 后先用 `scripts/browser_action_guard.py select --run-item-id <id> --provider <provider>` 锁定 provider。`ego-browser` 为默认 provider；`default` 表示使用当前 AI Agent 自带浏览器；`agent-browser` 可显式选择，仍固定为 0.38.1 并执行 adapter preflight。整个 Run Item 不得切换 provider，也不得转到 browser-harness、CUA、Playwright、Chrome DevTools MCP、Browser Use 或共享的人类 Chrome。账号类阻塞若需要换 provider，必须创建新的 Run / Run Item。
 
 ## 事实来源规则
 
@@ -122,7 +122,7 @@ SHIPMORE_DEBUG_IGNORE_HISTORY=0|1  # debug only; default 1
 5. Managed runtime（`SHIPMORE_MANAGED_LEASE=1`）必须由 `scripts/lease_keeper.py` 自动维护 heartbeat，并通过 lease guard 阻止失去租约后的浏览器可变操作；direct/manual 模式仍需在任何可变操作前和耗时步骤后显式 heartbeat。300 秒租约默认每 60 秒自动 heartbeat。
 6. 按 [references/worker-loop.md](references/worker-loop.md) 的强制预检顺序执行：不可用 → 仅付费 → 必需 backlink 注册与验证 → 其他不符合资格 → 既有生命周期/重复项 → 入口和内容面分类 → 已授权的账号登录/注册/邮箱验证 → 缺少已验证资料 → 其他验证 → 可变表单操作。
 7. 只执行真实且已授权的表单操作。可选的未知字段保持为空；只有在前置的终止性资格/政策检查通过后，才因必填未知字段阻塞任务。
-8. 按 [EXEC-CHECKLIST.md](EXEC-CHECKLIST.md) 在最终动作前执行检查单；有未通过项目时不得执行 Submit、Publish、Claim 或其他不可逆动作。`agent-browser` provider 使用 adapter `final-click`；`ego-browser` provider 必须使用 `browser_action_guard.py final-begin` 建立 durable fence 后才允许执行一次最终动作，并随后标记 dispatched/resolve。任何 provider 都不得裸执行可重复的最终点击。
+8. 按 [EXEC-CHECKLIST.md](EXEC-CHECKLIST.md) 在最终动作前执行检查单；有未通过项目时不得执行 Submit、Publish、Claim 或其他不可逆动作。`agent-browser` provider 使用 adapter `final-click`；`ego-browser` 与 `default` provider 必须使用 `browser_action_guard.py final-begin` 建立 durable fence 后才允许执行一次最终动作，并随后标记 dispatched/evaluate/resolve。任何 provider 都不得裸执行可重复的最终点击。
 9. 记录准确的页面/服务器结果，并在有证据时记录不透明的 evidence reference。
 10. 使用 [references/status-mapping.md](references/status-mapping.md) 对结果分类。
 11. 结果分类后再次执行检查单；未通过时不得把结果标记为成功。
@@ -292,6 +292,7 @@ python3 scripts/directory_admin_client.py admin-update-directory-status \
 - [references/browser-control-routing.md](references/browser-control-routing.md)：与后端无关的浏览器选择和验证规则。
 - [references/agent-browser-runtime.md](references/agent-browser-runtime.md)：`agent-browser` session 生命周期、snapshot/ref、表单写入校验、标签页、诊断、恢复和最终动作规范。
 - [references/ego-browser-runtime.md](references/ego-browser-runtime.md)：默认 `ego-browser` provider 的 TaskSpace/Page、lease guard、final-action fence 和认证边界。
+- [references/default-browser-runtime.md](references/default-browser-runtime.md)：`default` provider（AI Agent 自带浏览器，如 T3 Code 内置 `preview_*`）的标签页、lease guard 与 final-action fence 规范。
 - [references/account-authentication.md](references/account-authentication.md)：默认账号的授权登录、免费注册、安全运行时凭据，以及优先使用 `gws`、不可用时回退 Gmail 的验证流程。
 - [references/entry-and-content-routing.md](references/entry-and-content-routing.md)：入口发现、站内去重、博客站直接发文与内容面 no-action 分类。
 - [references/parallel-execution.md](references/parallel-execution.md)：多 worker 并发模型、managed worker runtime、唯一 worker identity 和 host affinity。

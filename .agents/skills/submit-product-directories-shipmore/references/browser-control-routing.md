@@ -6,6 +6,7 @@
 
 ```text
 ego-browser     # 默认 provider
+default         # 使用当前 AI Agent 自带浏览器（如 T3 Code 内置 preview_*）
 agent-browser   # 可显式选择的备用 provider
 ```
 
@@ -21,6 +22,7 @@ python3 scripts/browser_action_guard.py select --run-item-id <runItemId> --provi
 
 - 当前 provider 为 `agent-browser`：[agent-browser-runtime.md](agent-browser-runtime.md)
 - 当前 provider 为 `ego-browser`：[ego-browser-runtime.md](ego-browser-runtime.md)
+- 当前 provider 为 `default`：[default-browser-runtime.md](default-browser-runtime.md)
 - [account-authentication.md](account-authentication.md)
 - [../EXEC-CHECKLIST.md](../EXEC-CHECKLIST.md)
 
@@ -63,7 +65,7 @@ agent-browser provider：
 7. worker 恢复任务时，先恢复同一个 session，再执行只读检查；未确认页面和服务器事实前不得继续可变操作。
 8. 只有 Shipmore complete 已明确成功后，才关闭该 Run Item 的 browser session。complete 超时或响应丢失时先使用同一个 eventId 完成幂等重试，不要提前销毁浏览器证据。
 
-对于 ego-browser provider，TaskSpace/Page 绑定、恢复和 mutation/final-action guard 规则见 [ego-browser-runtime.md](ego-browser-runtime.md)。
+对于 ego-browser provider，TaskSpace/Page 绑定、恢复和 mutation/final-action guard 规则见 [ego-browser-runtime.md](ego-browser-runtime.md)。对于 `default`（AI Agent 自带浏览器）provider，标签页管理与 guard 规则见 [default-browser-runtime.md](default-browser-runtime.md)。
 
 ## 能力预检
 

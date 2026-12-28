@@ -30,8 +30,13 @@ from submission_evidence import (
 from tab_budget import DEFAULT_KEEP_LABELS, TabBudgetError, TabBudgetPolicy, parse_tab_list
 
 
-ALLOWED_PROVIDERS = {"agent-browser", "ego-browser"}
+ALLOWED_PROVIDERS = {"default", "ego-browser", "agent-browser"}
 DEFAULT_PROVIDER = "ego-browser"
+PROVIDER_PREFIXES = {
+    "agent-browser": "agent",
+    "ego-browser": "ego",
+    "default": "default",
+}
 DEFAULT_PROVIDER_LOCK_ROOT = Path.home() / ".shipmore" / "browser-providers"
 
 
@@ -64,7 +69,7 @@ def provider_lock_path(run_item_id: str) -> Path:
 
 def provider_identity(run_item_id: str, provider: str) -> str:
     digest = hashlib.sha256(run_item_id.encode("utf-8")).hexdigest()[:32]
-    prefix = "agent" if provider == "agent-browser" else "ego"
+    prefix = PROVIDER_PREFIXES.get(provider, provider)
     return f"shipmore-{prefix}-{digest}"
 
 
