@@ -10,7 +10,13 @@ import os
 from pathlib import Path
 from typing import Any
 
-from final_action_guard import FinalActionError, FinalActionJournal, FINAL_ACTION_TYPES
+from final_action_guard import (
+    FinalActionError,
+    FinalActionJournal,
+    FINAL_ACTION_TYPES,
+    prepare_server_final_action_from_env,
+    release_server_client_block_from_env,
+)
 from lease_keeper import (
     LeaseGuardError,
     assert_lease_guard_valid,
@@ -137,9 +143,28 @@ def final_begin(run_item_id: str, action_type: str) -> dict[str, Any]:
 
     journal = FinalActionJournal(run_item_id, action_type)
     try:
+        server_fence = prepare_server_final_action_from_env(
+            run_item_id,
+            action_type,
+        )
         prepared = journal.prepare(
             worker_id=worker_id,
             session_id=str(record["providerIdentity"]),
+            completion_event_id=(
+                str(server_fence["completionEventId"])
+                if server_fence and server_fence.get("completionEventId")
+                else None
+            ),
+            fence_token=(
+                str(server_fence["fenceToken"])
+                if server_fence and server_fence.get("fenceToken")
+                else None
+            ),
+            final_action_id=(
+                str(server_fence["finalActionId"])
+                if server_fence and server_fence.get("finalActionId")
+                else None
+            ),
         )
         return journal.mark_attempting() | {
             "provider": record["provider"],
@@ -188,6 +213,16 @@ def evaluate_final_action(
             for signal in observation.signals
             if signal.kind == "client_validation"
         ) or "client-side validation blocked submission"
+        current = journal.read() or {}
+        release_server_client_block_from_env(
+            run_item_id,
+            action_type,
+            matched_requests=observation.matched_requests,
+            url_changed=observation.url_changed,
+            observer_failed=observation.observer_failed,
+            reason=reason,
+            interaction_attempts=current.get("interactionAttempts"),
+        )
         record = journal.release_if_client_validation_blocked(
             matched_requests=observation.matched_requests,
             url_changed=observation.url_changed,

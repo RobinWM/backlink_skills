@@ -45,16 +45,20 @@ Content-Type: application/json
   "operation": "claim",
   "runId": "<run-id>",
   "workerId": "<stable-worker-id>",
-  "leaseSeconds": 300
+  "leaseSeconds": 300,
+  "hostId": "<optional-persistent-worker-instance-id>",
+  "provider": "ego-browser | agent-browser",
+  "claimPhase": "auto | regular | closing"
 }
 ```
 
-成功的 claim 会返回 `data.id`，将其作为后续 heartbeat 和 complete 的 `runItemId`。载荷还包含既有提交元数据、目录属性、Product 资料、资源、`productMarkdown` 和 `productTemplate`（若有）。
+成功的 claim 会返回 `data.id`，将其作为后续 heartbeat 和 complete 的 `runItemId`。载荷还包含既有提交元数据、目录属性（含可选 `directoryExperiences` 公开经验）、调度亲和字段（`schedulePhase`、`deferReason`、`deferCount`、`recoveryNote`、`crossHostTakeover`）、Product 资料、资源、`productMarkdown` 和 `productTemplate`（若有）。
 
 `reason` 含义：
 
 - `claimed`：新任务已租给本 worker；
 - `reused`：同一 `runId + workerId` 已持有活跃任务，应恢复返回的任务；
+- `queue_waiting`：当前常规任务均处于 `notBeforeAt` 等待期，载荷附带 `nextAvailableAt`，managed worker 会短暂退避后再 `claim`；
 - `run_paused`：Run 暂停，不得执行可变浏览器操作；
 - `run_terminal`：Run 已完成或取消，停止；
 - `queue_empty`：没有排队任务，停止 worker loop；
@@ -355,15 +359,10 @@ python3 scripts/directory_admin_client.py note-unavailable \
 API key 缺失、401 或非 2xx：在 `exactResult` / `followUpNote` 记录人类可读、非机密说明，例如 `Admin 定价同步失败【HTTP 401】` 或 `Admin 状态同步失败【缺少 API key 或网络错误】`。**仍完成 Run Item**。响应 JSON/日志不得包含 API key。`sync-observed-pricing` / `note-unavailable` 在 Admin 失败时仍以 exit 0 输出 JSON note，便于 worker 继续 Complete。
 
 
-## Final Action 服务端 fencing 缺口
+## Final Action 服务端 fencing 与三期扩展端点
 
-当前 Queue API 没有 `prepare_final_action` / `finalActionId` / `fenceToken`。客户端 durable journal 可以阻止同一宿主机重复 Submit/Publish/Claim/Gmail Send，但 Host A 在 click 后永久丢失磁盘、Host B 后续 recover 的场景无法由客户端本地文件证明 exactly-once。
+详见 [RFC-SHIPMORE-BACKEND-PHASE3.md](../RFC-SHIPMORE-BACKEND-PHASE3.md)。本客户端已支持以下三期扩展操作（完全向后兼容老服务端/老 Worker）：
 
-在服务端 fencing 加入前：
-
-- final action 必须使用 adapter `final-click`；
-- 优先 same-host recovery；
-- 跨主机无法证明动作未发生时使用 `submission_outcome_unknown`；
-- 不允许把 `recover` 本身当作“前一个 worker 没有执行 final action”的证据。
-
-建议未来增加服务端原子 `prepare_final_action` 操作：校验当前 lease/worker，并为 runItemId + actionType 固化 actionId/fenceToken；重复 prepare 返回已有记录而不是授权第二次动作。
+- **异步延后（`operation: "defer"`）**：释放当前租约并将任务放回队列等待 `notBeforeAt`（`awaiting_email`）或转入批尾集中收尾阶段（`manual_verification` + `phase: "closing"`）；`recoveryNote` 严禁包含原始邮箱、凭据或带 query 的 token URL。
+- **跨主机原子 Fencing（`operation: "prepare_final_action"` / `"release_client_blocked_final_action"`）**：设置 `SHIPMORE_SERVER_FINAL_ACTION_FENCE=1` 后，`final_action_guard.py` 会在写入本地 journal 前先向服务端申请 `fenceToken` 与稳定 `completionEventId`，并在确认纯前端拦截且零业务请求时同步释放服务端 fence。未开启时仍由本机 durable journal 保底；若 `claim` 返回 `crossHostTakeover: true` 且无法证明原机未执行最终动作，只能只读核验或记 `submission_outcome_unknown`。
+- **目录公开经验写回（`POST /api/directories/{directoryId}/experiences`）**：通过 `scripts/site_experience_client.py` 追加经隐私硬校验的公开目录操作经验（可选、失败不阻断 `complete`）。

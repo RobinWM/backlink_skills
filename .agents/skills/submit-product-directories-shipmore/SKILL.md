@@ -203,6 +203,20 @@ python3 scripts/shipmore_queue_client.py add-outbound-link \
   --directory-url <directoryUrl> \
   [--linked-href <verifiedExactListingUrl>]
 python3 scripts/shipmore_queue_client.py recover --run-id <runId>
+
+# 异步延后（慢速验证邮件退出空等 / 人机验证转入批尾 closing 集中收尾）
+python3 scripts/shipmore_queue_client.py defer \
+  --run-item-id <runItemId> \
+  --reason awaiting_email \
+  --delay-seconds 60 \
+  --recovery-note "已触发验证邮件，等待到点后同机续跑"
+
+# 沉淀已核实的公开目录经验（可选、失败不阻断 Complete）
+python3 scripts/site_experience_client.py record \
+  --directory-id <directoryId> \
+  --run-item-id <runItemId> \
+  --kind free_tier \
+  --note "免费档位于 Pricing 页底部 Basic Free"
 ```
 
 在 Windows 上，环境支持时可以使用 `python` 或 `py -3`。
@@ -296,4 +310,6 @@ python3 scripts/directory_admin_client.py admin-update-directory-status \
 - `scripts/diagnostic_sanitizer.py`：在 Console/Network/Snapshot diagnostics 离开 adapter 前做结构化脱敏。
 - `scripts/submission_evidence.py`：点击前基线对比、业务请求过滤、瞬时/原生回执分类与 Complete 前证据一致性校验。
 - `scripts/tab_budget.py`：单会话活动标签页配额（1–10，默认 10）与辅助页安全回收策略。
+- `scripts/site_experience_client.py`：目录级公开经验的本地隐私校验与非阻断写回客户端（`POST /api/directories/{directoryId}/experiences`）。
+- `scripts/visual_closing_lock.py`：同机跨进程桌面视觉互斥锁（`closing` 阶段保证每台设备同一时刻只有一个前台验证交接任务）。
 - `runtime/agent-browser.version`：生产 agent-browser 精确版本。

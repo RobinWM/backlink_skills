@@ -116,7 +116,7 @@ Google 托管邮箱只能使用已经授权的 Gmail 账号。`gws` 可用时优
 6. 选择触发时间之后、发件人/主题/正文都明确匹配当前目录的最新邮件，不得使用其他服务的验证码或链接。
 7. 只提取所需的一次性验证码或验证 URL；不得打印、持久化、写入证据或日志，也不得复制其他邮箱内容。
 8. 在同一个已授权目录浏览器会话中输入验证码或打开验证 URL，再重新读取页面确认成功。
-9. 每 10 秒轮询一次，最多 2 分钟，并按需 heartbeat。未收到匹配邮件时，保留 `awaiting_email_verification` 或最接近事实的阻塞/跟进状态，不要重新注册。
+9. 每 10 秒轮询一次，最多 2 分钟，并按需 heartbeat。若服务端已开启异步延后（三期队列）且首轮检查未收到匹配邮件，优先调用 `shipmore_queue_client.py defer --run-item-id <id> --reason awaiting_email --delay-seconds 60 --submission-status awaiting_email_verification` 立即释放并发槽位，待到点后由原宿主机续跑；未启用或达到延后上限仍未收到匹配邮件时，保留 `awaiting_email_verification` 或最接近事实的阻塞/跟进状态，不要重新注册。
 10. OTP 和 magic link 都是临时秘密，绝不能保存到 Shipmore、仓库文件、截图、持久备注或命令历史。
 
 ## 停止和分类

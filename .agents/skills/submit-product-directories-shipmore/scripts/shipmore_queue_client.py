@@ -8,12 +8,14 @@ import json
 import os
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import Request, urlopen
 
+from diagnostic_sanitizer import CREDENTIAL_TEXT_RE, EMAIL_RE, HTTP_URL_RE
 from final_action_guard import FinalActionError, FinalActionJournal, FINAL_ACTION_TYPES
 from runtime_cleanup import RuntimeCleanupError, mark_terminal_session
 from submission_evidence import CompleteEvidenceValidator, CompleteValidationError
@@ -60,6 +62,14 @@ VERIFICATION_STATUSES = [
 ]
 
 ACTION_CHANNELS = ['web_form', 'official_contact_email']
+CLAIM_PHASES = ('auto', 'regular', 'closing')
+SCHEDULE_PHASES = ('regular', 'closing')
+DEFER_REASONS = ('awaiting_email', 'manual_verification')
+DEFER_ALLOWED_SUBMISSION_STATUSES = (
+    'awaiting_email_verification',
+    'form_in_progress',
+    'blocked_manual_verification',
+)
 CONTENT_SURFACES = [
     'not_applicable',
     'directory_listing',
@@ -326,25 +336,181 @@ class ShipmoreQueueClient:
             raise ShipmoreClientError('Shipmore returned an unexpected JSON payload')
         return parsed
 
-    def claim(self, run_id: str, lease_seconds: int) -> dict[str, Any]:
-        result = self.post(
+    def claim(
+        self,
+        run_id: str,
+        lease_seconds: int,
+        *,
+        host_id: str | None = None,
+        provider: str | None = None,
+        claim_phase: str | None = None,
+    ) -> dict[str, Any]:
+        if claim_phase is not None and claim_phase not in CLAIM_PHASES:
+            raise ShipmoreClientError(
+                f'Unsupported claimPhase: {claim_phase}; expected one of {CLAIM_PHASES}'
+            )
+        payload = compact_optional(
             {
                 'operation': 'claim',
                 'runId': run_id,
                 'workerId': self.require_worker_id(),
                 'leaseSeconds': lease_seconds,
+                'hostId': host_id,
+                'provider': provider,
+                'claimPhase': claim_phase,
             }
         )
+        result = self.post(payload)
         return apply_debug_history_view(result)
 
-    def heartbeat(self, run_item_id: str, lease_seconds: int) -> dict[str, Any]:
-        return self.post(
+    def defer(
+        self,
+        run_item_id: str,
+        reason: str,
+        *,
+        phase: str | None = None,
+        not_before_at: str | None = None,
+        delay_seconds: int | None = None,
+        preferred_host_id: str | None = None,
+        preferred_provider: str | None = None,
+        recovery_note: str | None = None,
+        submission_status: str | None = None,
+    ) -> dict[str, Any]:
+        if reason not in DEFER_REASONS:
+            raise ShipmoreClientError(
+                f'Unsupported defer reason: {reason}; expected one of {DEFER_REASONS}'
+            )
+        resolved_phase = phase or (
+            'closing' if reason == 'manual_verification' else 'regular'
+        )
+        if resolved_phase not in SCHEDULE_PHASES:
+            raise ShipmoreClientError(
+                f'Unsupported schedule phase: {resolved_phase}; expected one of {SCHEDULE_PHASES}'
+            )
+        if (
+            submission_status is not None
+            and submission_status not in DEFER_ALLOWED_SUBMISSION_STATUSES
+        ):
+            raise ShipmoreClientError(
+                f'defer submissionStatus must be one of {DEFER_ALLOWED_SUBMISSION_STATUSES}'
+            )
+        if recovery_note is not None:
+            cleaned_note = recovery_note.strip()
+            if len(cleaned_note) > 500:
+                raise ShipmoreClientError('recoveryNote must be <= 500 characters')
+            if (
+                EMAIL_RE.search(cleaned_note)
+                or CREDENTIAL_TEXT_RE.search(cleaned_note)
+                or any(
+                    '?' in match.group(0)
+                    for match in HTTP_URL_RE.finditer(cleaned_note)
+                )
+            ):
+                raise ShipmoreClientError(
+                    'recoveryNote must not contain raw emails, credentials, or URLs with query tokens'
+                )
+            recovery_note = cleaned_note or None
+
+        resolved_not_before = not_before_at
+        if resolved_not_before is None and delay_seconds is not None:
+            if delay_seconds < 0:
+                raise ShipmoreClientError('delay_seconds must be >= 0')
+            target_dt = datetime.now(timezone.utc) + timedelta(seconds=delay_seconds)
+            resolved_not_before = target_dt.isoformat().replace('+00:00', 'Z')
+
+        payload = compact_optional(
             {
-                'operation': 'heartbeat',
-                'runItemId': run_item_id,
+                'operation': 'defer',
+                'runItemId': require(run_item_id, 'runItemId is required'),
                 'workerId': self.require_worker_id(),
-                'leaseSeconds': lease_seconds,
+                'reason': reason,
+                'phase': resolved_phase,
+                'notBeforeAt': resolved_not_before,
+                'preferredHostId': preferred_host_id,
+                'preferredProvider': preferred_provider,
+                'recoveryNote': recovery_note,
+                'submissionStatus': submission_status,
             }
+        )
+        return self.post(payload)
+
+    def prepare_final_action(
+        self,
+        run_item_id: str,
+        action_type: str,
+        *,
+        idempotency_key: str | None = None,
+        host_id: str | None = None,
+    ) -> dict[str, Any]:
+        if action_type not in FINAL_ACTION_TYPES:
+            raise ShipmoreClientError(f'Unsupported actionType: {action_type}')
+        payload = compact_optional(
+            {
+                'operation': 'prepare_final_action',
+                'runItemId': require(run_item_id, 'runItemId is required'),
+                'workerId': self.require_worker_id(),
+                'actionType': action_type,
+                'idempotencyKey': idempotency_key,
+                'hostId': host_id,
+            }
+        )
+        return self.post(payload)
+
+    def release_client_blocked_final_action(
+        self,
+        run_item_id: str,
+        action_type: str,
+        *,
+        matched_requests: int,
+        url_changed: bool,
+        observer_failed: bool,
+        reason: str,
+        interaction_attempts: int | None = None,
+    ) -> dict[str, Any]:
+        if action_type not in FINAL_ACTION_TYPES:
+            raise ShipmoreClientError(f'Unsupported actionType: {action_type}')
+        cleaned_reason = (reason or '').strip()
+        if (
+            matched_requests != 0
+            or url_changed
+            or observer_failed
+            or not cleaned_reason
+        ):
+            raise ShipmoreClientError(
+                'release_client_blocked_final_action requires zero matchedRequests, '
+                'unchanged URL, intact observer, and non-empty reason'
+            )
+        payload = {
+            'operation': 'release_client_blocked_final_action',
+            'runItemId': require(run_item_id, 'runItemId is required'),
+            'workerId': self.require_worker_id(),
+            'actionType': action_type,
+            'matchedRequests': matched_requests,
+            'urlChanged': url_changed,
+            'observerFailed': observer_failed,
+            'reason': cleaned_reason[:200],
+        }
+        return self.post(payload)
+
+    def heartbeat(
+        self,
+        run_item_id: str,
+        lease_seconds: int,
+        *,
+        host_id: str | None = None,
+        provider: str | None = None,
+    ) -> dict[str, Any]:
+        return self.post(
+            compact_optional(
+                {
+                    'operation': 'heartbeat',
+                    'runItemId': run_item_id,
+                    'workerId': self.require_worker_id(),
+                    'leaseSeconds': lease_seconds,
+                    'hostId': host_id,
+                    'provider': provider,
+                }
+            )
         )
 
     def register_outbound_link(
@@ -635,10 +801,54 @@ def build_parser() -> argparse.ArgumentParser:
 
     claim = subparsers.add_parser('claim', help='Claim or reuse one Run Item lease')
     claim.add_argument('--run-id', required=True)
+    claim.add_argument('--host-id', default=env('SHIPMORE_WORKER_INSTANCE_ID'))
+    claim.add_argument('--provider', default=env('BACKLINK_BROWSER_PROVIDER'))
+    claim.add_argument('--claim-phase', choices=CLAIM_PHASES)
     add_lease_arg(claim)
+
+    defer = subparsers.add_parser(
+        'defer',
+        help='Defer a leased Run Item for async email wait or closing verification',
+    )
+    defer.add_argument('--run-item-id', required=True)
+    defer.add_argument('--reason', required=True, choices=DEFER_REASONS)
+    defer.add_argument('--phase', choices=SCHEDULE_PHASES)
+    defer.add_argument('--not-before-at')
+    defer.add_argument('--delay-seconds', type=int)
+    defer.add_argument('--preferred-host-id', default=env('SHIPMORE_WORKER_INSTANCE_ID'))
+    defer.add_argument('--preferred-provider', default=env('BACKLINK_BROWSER_PROVIDER'))
+    defer.add_argument('--recovery-note')
+    defer.add_argument('--submission-status', choices=DEFER_ALLOWED_SUBMISSION_STATUSES)
+
+    prepare_final = subparsers.add_parser(
+        'prepare-final-action',
+        help='Request server-side atomic fencing before an irreversible final action',
+    )
+    prepare_final.add_argument('--run-item-id', required=True)
+    prepare_final.add_argument(
+        '--action-type', required=True, choices=sorted(FINAL_ACTION_TYPES)
+    )
+    prepare_final.add_argument('--idempotency-key')
+    prepare_final.add_argument('--host-id', default=env('SHIPMORE_WORKER_INSTANCE_ID'))
+
+    release_final = subparsers.add_parser(
+        'release-client-blocked-final-action',
+        help='Release server final-action fence only on proven zero-request client block',
+    )
+    release_final.add_argument('--run-item-id', required=True)
+    release_final.add_argument(
+        '--action-type', required=True, choices=sorted(FINAL_ACTION_TYPES)
+    )
+    release_final.add_argument('--matched-requests', type=int, required=True)
+    release_final.add_argument('--url-changed', action='store_true')
+    release_final.add_argument('--observer-failed', action='store_true')
+    release_final.add_argument('--reason', required=True)
+    release_final.add_argument('--interaction-attempts', type=int)
 
     heartbeat = subparsers.add_parser('heartbeat', help='Heartbeat one leased Run Item')
     heartbeat.add_argument('--run-item-id', required=True)
+    heartbeat.add_argument('--host-id', default=env('SHIPMORE_WORKER_INSTANCE_ID'))
+    heartbeat.add_argument('--provider', default=env('BACKLINK_BROWSER_PROVIDER'))
     add_lease_arg(heartbeat)
 
     add_outbound_link = subparsers.add_parser(
@@ -724,9 +934,49 @@ def main() -> int:
         )
 
         if args.command == 'claim':
-            result = client.claim(args.run_id, args.lease_seconds)
+            result = client.claim(
+                args.run_id,
+                args.lease_seconds,
+                host_id=args.host_id,
+                provider=args.provider,
+                claim_phase=args.claim_phase,
+            )
+        elif args.command == 'defer':
+            result = client.defer(
+                args.run_item_id,
+                args.reason,
+                phase=args.phase,
+                not_before_at=args.not_before_at,
+                delay_seconds=args.delay_seconds,
+                preferred_host_id=args.preferred_host_id,
+                preferred_provider=args.preferred_provider,
+                recovery_note=args.recovery_note,
+                submission_status=args.submission_status,
+            )
+        elif args.command == 'prepare-final-action':
+            result = client.prepare_final_action(
+                args.run_item_id,
+                args.action_type,
+                idempotency_key=args.idempotency_key,
+                host_id=args.host_id,
+            )
+        elif args.command == 'release-client-blocked-final-action':
+            result = client.release_client_blocked_final_action(
+                args.run_item_id,
+                args.action_type,
+                matched_requests=args.matched_requests,
+                url_changed=args.url_changed,
+                observer_failed=args.observer_failed,
+                reason=args.reason,
+                interaction_attempts=args.interaction_attempts,
+            )
         elif args.command == 'heartbeat':
-            result = client.heartbeat(args.run_item_id, args.lease_seconds)
+            result = client.heartbeat(
+                args.run_item_id,
+                args.lease_seconds,
+                host_id=args.host_id,
+                provider=args.provider,
+            )
         elif args.command == 'add-outbound-link':
             result = client.add_outbound_link(
                 args.run_item_id,

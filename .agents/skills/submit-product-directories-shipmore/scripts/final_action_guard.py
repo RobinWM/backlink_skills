@@ -15,6 +15,7 @@ from typing import Any
 DEFAULT_JOURNAL_ROOT = Path.home() / ".shipmore" / "final-actions"
 FINAL_ACTION_TYPES = {"submit", "publish", "claim", "gmail_send"}
 MAX_CLIENT_VALIDATION_INTERACTIONS = 4
+SERVER_FENCE_ENV = "SHIPMORE_SERVER_FINAL_ACTION_FENCE"
 
 
 class FinalActionError(RuntimeError):
@@ -74,7 +75,15 @@ class FinalActionJournal:
             raise FinalActionError("final-action journal is invalid")
         return value
 
-    def prepare(self, *, worker_id: str, session_id: str) -> dict[str, Any]:
+    def prepare(
+        self,
+        *,
+        worker_id: str,
+        session_id: str,
+        completion_event_id: str | None = None,
+        fence_token: str | None = None,
+        final_action_id: str | None = None,
+    ) -> dict[str, Any]:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         try:
             self.path.parent.chmod(0o700)
@@ -91,9 +100,13 @@ class FinalActionJournal:
             "preparedAtEpoch": now,
             "interactionAttempts": 1,
             "completionEventId": (
-                f"shipmore:{self.run_item_id}:complete:{uuid.uuid4()}"
+                completion_event_id or f"shipmore:{self.run_item_id}:complete:{uuid.uuid4()}"
             ),
         }
+        if fence_token:
+            record["fenceToken"] = fence_token
+        if final_action_id:
+            record["finalActionId"] = final_action_id
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
         try:
             fd = os.open(self.path, flags, 0o600)
@@ -111,6 +124,12 @@ class FinalActionJournal:
                 existing["sessionId"] = session_id
                 existing["interactionAttempts"] = attempts + 1
                 existing["updatedAtEpoch"] = now
+                if completion_event_id:
+                    existing["completionEventId"] = completion_event_id
+                if fence_token:
+                    existing["fenceToken"] = fence_token
+                if final_action_id:
+                    existing["finalActionId"] = final_action_id
                 _write_replace(self.path, existing)
                 return existing
             raise FinalActionError(
@@ -185,6 +204,100 @@ class FinalActionJournal:
         if outcome not in {"confirmed", "outcome_unknown", "rejected"}:
             raise FinalActionError(f"unsupported final outcome: {outcome}")
         return self.transition(outcome)
+
+
+def server_final_action_fence_enabled(env: dict[str, str] | None = None) -> bool:
+    source = env if env is not None else os.environ
+    value = (source.get(SERVER_FENCE_ENV) or "").strip().lower()
+    return value in {"1", "true", "yes", "on"}
+
+
+def _build_queue_client_from_env(env: dict[str, str] | None = None) -> Any:
+    from shipmore_queue_client import (
+        SHIPMORE_API_KEY_ENV,
+        ShipmoreQueueClient,
+    )
+
+    source = env if env is not None else os.environ
+    base_url = (source.get("BACKLINK_APP_URL") or "").strip()
+    api_key = (source.get(SHIPMORE_API_KEY_ENV) or "").strip()
+    worker_id = (source.get("BACKLINK_WORKER_ID") or "").strip()
+    if not base_url or not api_key or not worker_id:
+        raise FinalActionError(
+            "server final-action fencing requires BACKLINK_APP_URL, SHIPMORE_API_KEY, and BACKLINK_WORKER_ID"
+        )
+    return ShipmoreQueueClient(
+        base_url=base_url,
+        api_key=api_key,
+        worker_id=worker_id,
+    )
+
+
+def prepare_server_final_action_from_env(
+    run_item_id: str,
+    action_type: str,
+    *,
+    idempotency_key: str | None = None,
+    host_id: str | None = None,
+    env: dict[str, str] | None = None,
+) -> dict[str, Any] | None:
+    """Acquire server-side final-action fence when SHIPMORE_SERVER_FINAL_ACTION_FENCE is enabled."""
+    if not server_final_action_fence_enabled(env):
+        return None
+    from shipmore_queue_client import ShipmoreClientError
+
+    source = env if env is not None else os.environ
+    resolved_host = host_id or (source.get("SHIPMORE_WORKER_INSTANCE_ID") or "").strip() or None
+    client = _build_queue_client_from_env(source)
+    try:
+        response = client.prepare_final_action(
+            run_item_id,
+            action_type,
+            idempotency_key=idempotency_key or f"{run_item_id}:{action_type}",
+            host_id=resolved_host,
+        )
+    except ShipmoreClientError as exc:
+        raise FinalActionError(f"server final-action fence denied: {exc}") from exc
+    if response.get("allowed") is not True or response.get("success") is False:
+        reason = response.get("reason") or "final_action_already_prepared"
+        raise FinalActionError(f"server final-action fence denied: {reason}")
+    return response
+
+
+def release_server_client_block_from_env(
+    run_item_id: str,
+    action_type: str,
+    *,
+    matched_requests: int,
+    url_changed: bool,
+    observer_failed: bool,
+    reason: str,
+    interaction_attempts: int | None = None,
+    env: dict[str, str] | None = None,
+) -> dict[str, Any] | None:
+    """Sync proven zero-request client-validation release to the server fence when enabled."""
+    if not server_final_action_fence_enabled(env):
+        return None
+    from shipmore_queue_client import ShipmoreClientError
+
+    client = _build_queue_client_from_env(env)
+    try:
+        response = client.release_client_blocked_final_action(
+            run_item_id,
+            action_type,
+            matched_requests=matched_requests,
+            url_changed=url_changed,
+            observer_failed=observer_failed,
+            reason=reason,
+            interaction_attempts=interaction_attempts,
+        )
+    except ShipmoreClientError as exc:
+        raise FinalActionError(f"server client-block release refused: {exc}") from exc
+    if response.get("success") is False:
+        raise FinalActionError(
+            f"server client-block release refused: {response.get('reason') or 'denied'}"
+        )
+    return response
 
 
 def main() -> int:
