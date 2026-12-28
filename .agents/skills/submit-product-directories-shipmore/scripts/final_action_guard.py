@@ -14,6 +14,7 @@ from typing import Any
 
 DEFAULT_JOURNAL_ROOT = Path.home() / ".shipmore" / "final-actions"
 FINAL_ACTION_TYPES = {"submit", "publish", "claim", "gmail_send"}
+MAX_CLIENT_VALIDATION_INTERACTIONS = 4
 
 
 class FinalActionError(RuntimeError):
@@ -88,6 +89,7 @@ class FinalActionJournal:
             "workerId": worker_id,
             "sessionId": session_id,
             "preparedAtEpoch": now,
+            "interactionAttempts": 1,
             "completionEventId": (
                 f"shipmore:{self.run_item_id}:complete:{uuid.uuid4()}"
             ),
@@ -97,6 +99,20 @@ class FinalActionJournal:
             fd = os.open(self.path, flags, 0o600)
         except FileExistsError as exc:
             existing = self.read() or {}
+            if existing.get("state") == "client_validation_blocked":
+                attempts = int(existing.get("interactionAttempts") or 1)
+                if attempts >= MAX_CLIENT_VALIDATION_INTERACTIONS:
+                    raise FinalActionError(
+                        "final action interaction retry limit reached "
+                        f"({attempts}/{MAX_CLIENT_VALIDATION_INTERACTIONS})"
+                    ) from exc
+                existing["state"] = "prepared"
+                existing["workerId"] = worker_id
+                existing["sessionId"] = session_id
+                existing["interactionAttempts"] = attempts + 1
+                existing["updatedAtEpoch"] = now
+                _write_replace(self.path, existing)
+                return existing
             raise FinalActionError(
                 "final action already fenced locally "
                 f"(state={existing.get('state') or 'unknown'})"
@@ -124,6 +140,46 @@ class FinalActionJournal:
 
     def mark_dispatched(self) -> dict[str, Any]:
         return self.transition("dispatched")
+
+    def record_observation(self, observation: dict[str, Any]) -> dict[str, Any]:
+        """Attach sanitized post-click observation metadata without altering state."""
+        record = self.read()
+        if not record:
+            raise FinalActionError("final-action journal has not been prepared")
+        return self.transition(str(record["state"]), evidenceObservation=observation)
+
+    def release_if_client_validation_blocked(
+        self,
+        *,
+        matched_requests: int,
+        url_changed: bool,
+        observer_failed: bool,
+        reason: str,
+        observation: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Allow another form submission attempt only on proven zero-request client validation."""
+        record = self.read()
+        if not record:
+            raise FinalActionError("final-action journal has not been prepared")
+        state = str(record.get("state") or "")
+        if state not in {"attempting", "dispatched"}:
+            raise FinalActionError(
+                f"cannot release final-action fence from state '{state}'"
+            )
+        cleaned_reason = (reason or "").strip()
+        if matched_requests != 0 or url_changed or observer_failed or not cleaned_reason:
+            self.transition(
+                "outcome_unknown",
+                evidenceObservation=observation,
+            )
+            raise FinalActionError(
+                "refused to release final-action fence because dispatch could not be ruled out"
+            )
+        return self.transition(
+            "client_validation_blocked",
+            lastClientBlockReason=cleaned_reason[:200],
+            evidenceObservation=observation,
+        )
 
     def resolve(self, outcome: str) -> dict[str, Any]:
         if outcome not in {"confirmed", "outcome_unknown", "rejected"}:

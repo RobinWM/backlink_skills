@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from typing import Any, Callable, Sequence
 
 from diagnostic_sanitizer import sanitize_diagnostic, sanitize_text
@@ -20,6 +21,19 @@ from lease_keeper import (
     refresh_lease_from_env,
 )
 from runtime_cleanup import cleanup_terminal_sessions
+from submission_evidence import (
+    SubmissionObservation,
+    evaluate_submission_evidence,
+    extract_network_requests,
+    extract_snapshot_texts,
+)
+from tab_budget import (
+    DEFAULT_KEEP_LABELS,
+    TabBudgetError,
+    TabBudgetPolicy,
+    TabEntry,
+    parse_tab_list,
+)
 
 AGENT_BROWSER_VERSION = "0.38.1"
 DEFAULT_STATE_EXPIRE_DAYS = 36500
@@ -400,12 +414,148 @@ class AgentBrowserAdapter:
             raise AgentBrowserError(f"{selector} is not actionable")
         self._run(["click", selector])
 
+    def list_tabs(self) -> list[TabEntry]:
+        return parse_tab_list(self._run_json(["tab"]))
+
+    def tab_budget_status(
+        self,
+        *,
+        max_tabs: int | None = None,
+        keep_labels: Sequence[str] = DEFAULT_KEEP_LABELS,
+        protected_labels: Sequence[str] = (),
+    ) -> dict[str, Any]:
+        policy = TabBudgetPolicy(max_tabs=max_tabs, env=self.env)
+        return policy.summarize(
+            self.list_tabs(),
+            keep_labels=keep_labels,
+            protected_labels=protected_labels,
+        )
+
+    def open_tab(
+        self,
+        url: str,
+        *,
+        label: str | None = None,
+        max_tabs: int | None = None,
+    ) -> dict[str, Any]:
+        self._assert_mutation_allowed()
+        policy = TabBudgetPolicy(max_tabs=max_tabs, env=self.env)
+        try:
+            policy.assert_room(self.list_tabs())
+        except TabBudgetError as exc:
+            raise AgentBrowserError(str(exc)) from exc
+        args = ["tab", "new"]
+        if label:
+            args.extend(["--label", label])
+        args.append(url)
+        return self._run_json(args)
+
+    def close_tab(self, target: str) -> None:
+        self._assert_mutation_allowed()
+        self._run(["tab", "close", target])
+
+    def cleanup_helper_tabs(
+        self,
+        *,
+        keep_labels: Sequence[str] = DEFAULT_KEEP_LABELS,
+        protected_labels: Sequence[str] = (),
+        include_non_helper: bool = False,
+    ) -> dict[str, Any]:
+        self._assert_mutation_allowed()
+        policy = TabBudgetPolicy(env=self.env)
+        tabs = self.list_tabs()
+        reclaimable = policy.select_reclaimable(
+            tabs,
+            keep_labels=keep_labels,
+            protected_labels=protected_labels,
+            include_non_helper=include_non_helper,
+        )
+        closed: list[str] = []
+        errors: list[str] = []
+        for tab in reclaimable:
+            target = tab.close_target
+            try:
+                self._run(["tab", "close", target])
+                closed.append(target)
+            except AgentBrowserError as exc:
+                errors.append(f"{target}: {self._redact(str(exc))}")
+        return {
+            "closed": closed,
+            "errors": errors,
+            "remainingCount": max(0, len(tabs) - len(closed)),
+            "maxTabs": policy.max_tabs,
+        }
+
+    def _capture_click_probe(self) -> tuple[str, set[str], list[dict[str, Any]], bool]:
+        """Collect read-only URL, snapshot texts, and network entries for baseline diff."""
+        url = ""
+        texts: set[str] = set()
+        requests: list[dict[str, Any]] = []
+        failed = False
+        try:
+            url = self.get_url()
+        except AgentBrowserError:
+            failed = True
+        try:
+            texts = extract_snapshot_texts(self.snapshot())
+        except AgentBrowserError:
+            failed = True
+        try:
+            requests = extract_network_requests(self._run_json(["network", "requests"]))
+        except AgentBrowserError:
+            failed = True
+        return url, texts, requests, failed
+
+    def _observe_final_click(
+        self,
+        before_url: str,
+        before_texts: set[str],
+        before_request_count: int,
+        before_failed: bool,
+        *,
+        poll_attempts: int,
+        poll_interval_seconds: float,
+        sleeper: Callable[[float], None],
+    ) -> SubmissionObservation:
+        """Poll briefly after click to capture transient receipts or client validation blocks."""
+        attempts = max(1, int(poll_attempts))
+        latest: SubmissionObservation | None = None
+        for index in range(attempts):
+            after_url, after_texts, after_requests, after_failed = self._capture_click_probe()
+            new_requests = (
+                after_requests[before_request_count:]
+                if len(after_requests) >= before_request_count
+                else after_requests
+            )
+            latest = evaluate_submission_evidence(
+                before_url=before_url,
+                after_url=after_url,
+                before_texts=before_texts,
+                after_texts=after_texts,
+                new_requests=new_requests,
+                observer_failed=before_failed or after_failed,
+            )
+            if latest.observation in {
+                "receipt_matched",
+                "client_validation_blocked",
+                "rejected_without_effect",
+            }:
+                break
+            if index + 1 < attempts and poll_interval_seconds > 0:
+                sleeper(poll_interval_seconds)
+        assert latest is not None
+        return latest
+
     def final_click(
         self,
         action_type: str,
         selector: str,
         *,
         lease_seconds: int = 300,
+        observe: bool = True,
+        poll_attempts: int = 3,
+        poll_interval_seconds: float = 0.5,
+        sleeper: Callable[[float], None] = time.sleep,
     ) -> dict[str, Any]:
         if action_type not in FINAL_ACTION_TYPES:
             raise AgentBrowserError(f"unsupported final action type: {action_type}")
@@ -416,6 +566,13 @@ class AgentBrowserAdapter:
 
         if not self._bool("visible", selector) or not self._bool("enabled", selector):
             raise AgentBrowserError(f"{selector} is not actionable")
+
+        before_url = ""
+        before_texts: set[str] = set()
+        before_requests: list[dict[str, Any]] = []
+        before_failed = False
+        if observe:
+            before_url, before_texts, before_requests, before_failed = self._capture_click_probe()
 
         try:
             refresh_lease_from_env(
@@ -434,7 +591,7 @@ class AgentBrowserAdapter:
 
         journal = FinalActionJournal(self.run_item_id, action_type)
         try:
-            record = journal.prepare(
+            journal.prepare(
                 worker_id=worker_id,
                 session_id=self.session_id,
             )
@@ -451,7 +608,45 @@ class AgentBrowserAdapter:
                 pass
             raise
 
-        return journal.mark_dispatched()
+        dispatched = journal.mark_dispatched()
+        if not observe:
+            return dispatched
+
+        observation = self._observe_final_click(
+            before_url,
+            before_texts,
+            len(before_requests),
+            before_failed,
+            poll_attempts=poll_attempts,
+            poll_interval_seconds=poll_interval_seconds,
+            sleeper=sleeper,
+        )
+        obs_dict = observation.to_dict()
+        fence_released = False
+        if observation.can_unlock_journal:
+            reason = "; ".join(
+                signal.summary
+                for signal in observation.signals
+                if signal.kind == "client_validation"
+            ) or "client-side validation blocked submission"
+            try:
+                dispatched = journal.release_if_client_validation_blocked(
+                    matched_requests=observation.matched_requests,
+                    url_changed=observation.url_changed,
+                    observer_failed=observation.observer_failed,
+                    reason=reason,
+                    observation=obs_dict,
+                )
+                fence_released = True
+            except FinalActionError:
+                dispatched = journal.record_observation(obs_dict)
+        else:
+            dispatched = journal.record_observation(obs_dict)
+        return dispatched | {
+            "evidenceObservation": obs_dict,
+            "suggestedSubmissionStatus": observation.suggested_status,
+            "fenceReleased": fence_released,
+        }
 
     def final_action_status(self, action_type: str) -> dict[str, Any] | None:
         return FinalActionJournal(self.run_item_id, action_type).read()
@@ -552,11 +747,30 @@ def main() -> int:
     p.add_argument("--run-item-id", required=True)
     p.add_argument("--screenshot")
 
+    p = sub.add_parser("tabs")
+    p.add_argument("--run-item-id", required=True)
+    p.add_argument("--max-tabs", type=int)
+
+    p = sub.add_parser("tab-open")
+    p.add_argument("--run-item-id", required=True)
+    p.add_argument("--url", required=True)
+    p.add_argument("--label")
+    p.add_argument("--max-tabs", type=int)
+
+    p = sub.add_parser("tab-cleanup")
+    p.add_argument("--run-item-id", required=True)
+    p.add_argument("--keep-label", action="append", default=[])
+    p.add_argument("--protected-label", action="append", default=[])
+    p.add_argument("--include-non-helper", action="store_true")
+
     p = sub.add_parser("final-click")
     p.add_argument("--run-item-id", required=True)
     p.add_argument("--action-type", required=True, choices=sorted(FINAL_ACTION_TYPES))
     p.add_argument("--selector", required=True)
     p.add_argument("--lease-seconds", type=int, default=300)
+    p.add_argument("--no-observe", action="store_true")
+    p.add_argument("--poll-attempts", type=int, default=3)
+    p.add_argument("--poll-interval", type=float, default=0.5)
 
     p = sub.add_parser("final-action-status")
     p.add_argument("--run-item-id", required=True)
@@ -611,6 +825,39 @@ def main() -> int:
             print(json.dumps({"success": True}))
         elif args.command == "diagnostics":
             print(json.dumps(adapter.diagnostics(args.screenshot), ensure_ascii=False, indent=2))
+        elif args.command == "tabs":
+            print(
+                json.dumps(
+                    adapter.tab_budget_status(max_tabs=args.max_tabs),
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+        elif args.command == "tab-open":
+            print(
+                json.dumps(
+                    adapter.open_tab(
+                        args.url,
+                        label=args.label,
+                        max_tabs=args.max_tabs,
+                    ),
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+        elif args.command == "tab-cleanup":
+            keep = tuple(args.keep_label) if args.keep_label else DEFAULT_KEEP_LABELS
+            print(
+                json.dumps(
+                    adapter.cleanup_helper_tabs(
+                        keep_labels=keep,
+                        protected_labels=tuple(args.protected_label),
+                        include_non_helper=args.include_non_helper,
+                    ),
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
         elif args.command == "final-click":
             print(
                 json.dumps(
@@ -618,6 +865,9 @@ def main() -> int:
                         args.action_type,
                         args.selector,
                         lease_seconds=args.lease_seconds,
+                        observe=not args.no_observe,
+                        poll_attempts=args.poll_attempts,
+                        poll_interval_seconds=args.poll_interval,
                     ),
                     ensure_ascii=False,
                     indent=2,
@@ -640,7 +890,7 @@ def main() -> int:
                 )
             )
         return 0
-    except AgentBrowserError as exc:
+    except (AgentBrowserError, TabBudgetError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
 

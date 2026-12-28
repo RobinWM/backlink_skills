@@ -14,7 +14,9 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import Request, urlopen
 
+from final_action_guard import FinalActionError, FinalActionJournal, FINAL_ACTION_TYPES
 from runtime_cleanup import RuntimeCleanupError, mark_terminal_session
+from submission_evidence import CompleteEvidenceValidator, CompleteValidationError
 
 
 DEFAULT_LEASE_SECONDS = 300
@@ -477,6 +479,17 @@ class ShipmoreQueueClient:
     def recover(self, run_id: str | None = None) -> dict[str, Any]:
         return self.post(compact_optional({'operation': 'recover', 'runId': run_id}))
 
+    def _read_local_journals(self, run_item_id: str) -> list[dict[str, Any]]:
+        journals: list[dict[str, Any]] = []
+        for action_type in FINAL_ACTION_TYPES:
+            try:
+                record = FinalActionJournal(run_item_id, action_type).read()
+            except FinalActionError:
+                continue
+            if isinstance(record, dict):
+                journals.append(record)
+        return journals
+
     def complete(self, args: argparse.Namespace) -> dict[str, Any]:
         if args.status == 'failed' and not (args.last_error or '').strip():
             raise ShipmoreClientError('--last-error is required when --status failed')
@@ -500,6 +513,37 @@ class ShipmoreQueueClient:
                 raise ShipmoreClientError(
                     '--retry-diagnostic-json must contain a JSON object'
                 )
+
+        submission_evidence = None
+        submission_evidence_json = getattr(args, 'submission_evidence_json', None)
+        if submission_evidence_json:
+            try:
+                submission_evidence = json.loads(submission_evidence_json)
+            except json.JSONDecodeError as exc:
+                raise ShipmoreClientError(
+                    '--submission-evidence-json must be valid JSON'
+                ) from exc
+            if not isinstance(submission_evidence, dict):
+                raise ShipmoreClientError(
+                    '--submission-evidence-json must contain a JSON object'
+                )
+
+        try:
+            CompleteEvidenceValidator().validate(
+                status=args.status,
+                submission_status=args.submission_status,
+                action_channel=getattr(args, 'action_channel', None),
+                content_surface=getattr(args, 'content_surface', None),
+                exact_result=getattr(args, 'exact_result', None),
+                last_error=getattr(args, 'last_error', None),
+                evidence_reference=getattr(args, 'evidence_reference', None),
+                follow_up_note=getattr(args, 'follow_up_note', None),
+                public_listing_url=getattr(args, 'public_listing_url', None),
+                submission_evidence=submission_evidence,
+                final_action_journals=self._read_local_journals(args.run_item_id),
+            )
+        except CompleteValidationError as exc:
+            raise ShipmoreClientError(str(exc)) from exc
 
         payload = compact_optional(
             {
@@ -639,6 +683,10 @@ def build_parser() -> argparse.ArgumentParser:
     complete.add_argument(
         '--retry-diagnostic-json',
         help='JSON object describing one controlled retry diagnosis',
+    )
+    complete.add_argument(
+        '--submission-evidence-json',
+        help='Optional local JSON object from final-click/final-evaluate for pre-complete consistency validation',
     )
     complete.add_argument('--verification-status', choices=VERIFICATION_STATUSES)
     complete.add_argument('--last-error')

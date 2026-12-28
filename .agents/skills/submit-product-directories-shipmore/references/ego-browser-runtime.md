@@ -43,7 +43,8 @@ python3 scripts/browser_action_guard.py select   --run-item-id <runItemId>   --p
 2. 整个 Run Item 的目录页面、登录/OAuth、邮箱验证输入、表单、上传、最终动作和结果检查都保持在该 TaskSpace；
 3. 不与其他 Run Item 共用 Page；
 4. 页面导航、弹窗、OAuth 返回、challenge 完成后重新读取实时页面状态；
-5. provider 本身不能决定 Product 字段、资格、submission status 或是否执行最终动作，这些仍由 Codex 决定。
+5. 单 Run Item 的 TaskSpace 活动页默认上限为 **10**（`SHIPMORE_MAX_ACTIVE_TABS=10`），登录弹窗、Gmail 辅助页、查重页等均计入配额；用完后及时关闭辅助页，可用 `python3 scripts/browser_action_guard.py tab-budget --tabs-json '<json>'` 检查配额与可安全回收的辅助页；
+6. provider 本身不能决定 Product 字段、资格、submission status 或是否执行最终动作，这些仍由 Codex 决定。
 
 如果 crash/recover 后无法可靠恢复原 TaskSpace/Page，不能切换到 agent-browser 继续。存在最终动作歧义时使用 `submission_outcome_unknown`。
 
@@ -95,6 +96,21 @@ python3 scripts/browser_action_guard.py final-begin   --run-item-id <runItemId> 
 ```bash
 python3 scripts/browser_action_guard.py final-dispatched   --run-item-id <runItemId>   --action-type submit
 ```
+
+随后可将点击前后采集的 URL、页面新增文本及新增网络请求交给 `final-evaluate` 做一致性判定：
+
+```bash
+python3 scripts/browser_action_guard.py final-evaluate \
+  --run-item-id <runItemId> \
+  --action-type submit \
+  --before-url <beforeUrl> \
+  --after-url <afterUrl> \
+  --before-texts-json '<json>' \
+  --after-texts-json '<json>' \
+  --new-requests-json '<json>'
+```
+
+只有明确命中前端校验拦截且业务请求数为 0、URL 未变且未传入 `--observer-failed` 时，`final-evaluate` 才会把 journal 置为 `client_validation_blocked` 允许修正表单后再 `final-begin` 一次（总交互上限 4 次，复用同一 `completionEventId`）；否则保留 fence 并将观测结果写入 journal 供 `complete` 校验。
 
 如果最终点击 timeout、崩溃或无法判断是否已触发，不得重试点击，直接：
 

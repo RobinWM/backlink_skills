@@ -147,10 +147,13 @@ def test_fresh_bootstrap_loads_seed_once(tmp_path):
 
 
 def test_workflow_pins_same_agent_browser_version():
-    repo_root = SCRIPT_DIR.parents[1]
-    workflow = (repo_root / ".github" / "workflows" / "shipmore-agent-browser.yml").read_text(
-        encoding="utf-8"
+    rel = Path(".github") / "workflows" / "shipmore-agent-browser.yml"
+    workflow_path = next(
+        (parent / rel for parent in SCRIPT_DIR.parents if (parent / rel).is_file()),
+        None,
     )
+    assert workflow_path is not None, f"Could not locate {rel}"
+    workflow = workflow_path.read_text(encoding="utf-8")
     assert f"agent-browser@{AGENT_BROWSER_VERSION}" in workflow
 
 

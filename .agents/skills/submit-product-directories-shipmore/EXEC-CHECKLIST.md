@@ -31,8 +31,9 @@
 - [ ] 如果最终动作前出现 Verify Badge / Check Backlink / Verify / Continue 等原生校验控件，已实际执行一次并记录实时结果；若没有执行成功，没有仅凭 badge/permanent/dofollow/install badge 文案、固定尺寸、示例代码或图片预览判 `ineligible`；
 - [ ] 当前不存在尚未解决的 Badge 验证 pending 状态；如果 verifier 明确失败，`ineligible` 结论包含具体技术错误证据；
 - [ ] CAPTCHA、Turnstile、邮箱验证等挑战已通过，或已按规则保留人工交接；
-- [ ] 表单字段来自已验证 Product 数据，必填字段没有猜测值；
-- [ ] 最终动作只计划执行一次；agent-browser 将通过 adapter `final-click`，ego-browser 将先执行 `browser_action_guard.py final-begin` 再执行一次最终动作；当前 runItemId + actionType 不存在已有 final-action journal。
+- [ ] 表单字段来自已验证 Product 数据，必填字段没有猜测值；普通选择项（分类、标签、展示偏好、来源）已合理选定，普通 Terms/Privacy 同意框已处理；
+- [ ] 如为 `blog_post` 博客发文入口，保存草稿后已看同稿预览（或重开草稿回读），确认排版、图片与真实规范外链无误；
+- [ ] 最终动作只计划执行一次；agent-browser 将通过 adapter `final-click`，ego-browser 将先执行 `browser_action_guard.py final-begin` 再执行一次最终动作；当前 runItemId + actionType 不存在非前端校验释放态的已有 final-action journal。
 
 ### 内容编辑器阻断与博客站例外
 
@@ -69,13 +70,15 @@ unknown — no action
 ## B. 结果判断后
 
 - [ ] 重新读取当前页面、路由和原生文本，并确认最终动作后的当前 URL 与最新 snapshot；
-- [ ] 记录与当前动作对应的原生正向或负向回执；
+- [ ] 记录与当前动作对应的原生正向或负向回执，并核对 `final-click` / `final-evaluate` 观测证据（仅确认前端校验拦截且业务请求为 0、URL 未变时才允许释放 fence 重填）；
+- [ ] 如为 `blog_post` 且已取得公开 URL，已独立打开公开读者页确认正文与外链可见；
 - [ ] 在可用时检查后端/账号历史、授权邮箱或公开页面；
 - [ ] 不把点击、跳转、表单清空、草稿或普通感谢页单独当作成功；
 - [ ] `submitted` 没有被误标为 `published`；
 - [ ] `published` 有公开列表 URL；
 - [ ] 结果不明时使用 `submission_outcome_unknown`，并将 final-action journal resolve 为 `outcome_unknown`；不再次点击最终动作；
-- [ ] 有 Final Action 时 Complete 使用 journal 的稳定 `completionEventId`；无 Final Action 时使用第一次生成的稳定 `eventId`；
+- [ ] 已关闭当前站点已用完的辅助标签页（如 Gmail/OAuth/查重页），确保活动页不超配额；
+- [ ] 有 Final Action 时 Complete 使用 journal 的稳定 `completionEventId`；无 Final Action 时使用第一次生成的稳定 `eventId`；Complete 前已通过本机证据/渠道/内容面/隐私一致性校验；
 - [ ] `exactResult` 和 `evidenceReference` 只记录已观察事实；`exactResult` / `lastError` 为人类可读原因（`具体原因【报错信息】`，无原始报错则只写原因），且不含邮箱、密码、OTP、Cookie；
 - [ ] 发送 `complete` 前租约仍有效，必要时已 heartbeat；
 - [ ] 若实时定价枚举与 claim `directoryPricing` 不一致，已在 Complete 前调用 Directory Admin 定价同步（或已记录非机密失败 note）；单路径已正确分类（Free/$0 但仍要求 badge/reciprocal/backlink → `backlink`，绝非 `free`）；多路径观察在分类正确后按 `free` > `backlink` > `paid` 收敛；未发明金额；

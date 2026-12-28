@@ -255,6 +255,14 @@ agent-browser --session <sessionId> --restore tab gmail
 
 不要用位置整数假设 tab 身份。
 
+单会话活动标签页默认上限为 **10**（`SHIPMORE_MAX_ACTIVE_TABS=10`，范围 `1..10`）。打开新辅助页或切站前，通过 adapter 管理配额并及时回收已完成用途的辅助页（`gmail`、`oauth`、`search`、`helper` 等，保留 `directory` 主页）：
+
+~~~bash
+python3 scripts/agent_browser_adapter.py tabs --run-item-id <runItemId>
+python3 scripts/agent_browser_adapter.py tab-open --run-item-id <runItemId> --label gmail --url https://mail.google.com
+python3 scripts/agent_browser_adapter.py tab-cleanup --run-item-id <runItemId>
+~~~
+
 ## 10. Wait
 
 优先等待能证明业务状态变化的条件，例如：
@@ -385,7 +393,13 @@ python3 scripts/agent_browser_adapter.py final-click \
 
 可用 action type：`submit`、`publish`、`claim`、`gmail_send`。
 
-final-click 会同步 heartbeat、检查 lease guard，并在真正 click 前用 O_EXCL 原子创建本地 durable journal。如果 journal 已存在则拒绝第二次执行。返回 JSON 中的 `completionEventId` 应作为后续 Complete 的稳定 event ID。
+final-click 会同步 heartbeat、检查 lease guard，并在真正 click 前采一份只读基线（当前 URL、snapshot 文本、已有网络请求数），再用 O_EXCL 原子创建本地 durable journal。如果 journal 已存在（且非已验证的前端校验拦截释放状态）则拒绝第二次执行。点击后默认短时轮询最多 3 轮，自动识别瞬时 toast、DOM 变化与新增业务请求，并将脱敏后的 `evidenceObservation` 写入 journal：
+
+- 只有明确观测到**前端校验拦截**且业务请求数为 0、URL 未变、采集无异常时，adapter 才将 journal 转为 `client_validation_blocked` 并释放 fence（总交互上限 4 次，复用同一个 `completionEventId`），允许修正表单后再次提交；
+- 观测到明确业务请求+原生回执时返回 `observation=receipt_matched` 与 `suggestedSubmissionStatus`；
+- 其余情况一律保留 fence，返回 `submission_outcome_unknown`。
+
+返回 JSON 中的 `completionEventId` 应作为后续 Complete 的稳定 event ID；可将 `evidenceObservation` 通过 `--submission-evidence-json` 传给 `shipmore_queue_client.py complete`（client 也会自动交叉核对本机 journal，防止空回执或含错误信号的结果被误报成成功）。
 
 执行后立刻进入只读模式：
 

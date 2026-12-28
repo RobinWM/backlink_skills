@@ -59,7 +59,7 @@ agent-browser provider：
 3. 不得使用 agent-browser 默认 session。
 4. 正常生产 Run Item 不得使用 `--cdp`、`--auto-connect` 或当前用户正在操作的人类 Chrome；`--auto-connect` 仅允许在 Run Item 之外由管理员执行一次 auth-seed 导出。
 5. 同一个 Run Item 的登录、OAuth、邮箱验证输入、表单、上传、最终动作和结果检查必须保持在同一个 named session 中。
-6. 同一 session 可以使用多个 tab；tab 切换后必须重新 snapshot，绝不能复用另一个 tab 的 `@ref`。
+6. 同一 session 可以使用多个 tab，默认活动标签页上限为 **10**（`SHIPMORE_MAX_ACTIVE_TABS=10`），登录弹窗、Gmail 辅助页、查重页等均计入配额；用完的辅助页及时关闭，切站或开新页前先确认配额。tab 切换后必须重新 snapshot，绝不能复用另一个 tab 的 `@ref`。
 7. worker 恢复任务时，先恢复同一个 session，再执行只读检查；未确认页面和服务器事实前不得继续可变操作。
 8. 只有 Shipmore complete 已明确成功后，才关闭该 Run Item 的 browser session。complete 超时或响应丢失时先使用同一个 eventId 完成幂等重试，不要提前销毁浏览器证据。
 
@@ -102,6 +102,14 @@ ego-browser provider 不复用本节的 agent-browser CLI contract；它必须�
 3. 必要时使用稳定 CSS selector；
 4. JavaScript 仅用于只读诊断或 runtime 文档明确允许且结构化交互不足的场景；
 5. 坐标操作不是默认路径。
+
+### 视觉与结构信息的按需互补
+
+围绕当前要确认的问题选择最直接、成本合适的信息，不固定“每步截图”也不“死磕 DOM 盲跑脚本”：
+
+- 字段值、选中状态、校验提示或匹配的原生回执已通过结构化读取明确：直接修正、继续或记录，不为凑流程额外截图。
+- 图片/预览内容、布局位置与遮挡关系仅靠文本无法确认，或控件/回执信息缺失、脚本与页面状态矛盾：主动查看当前页面截图定位原因，看清后处理，不反复重复截图，也不对未修改的失败脚本盲目重跑。
+- 敏感认证页面（含密码、OTP、magic link、Cookie 等）继续遵守不截图原则。
 
 ## 表单写入规则
 
@@ -198,10 +206,10 @@ Submit、Publish、Claim 和 Gmail Send 都属于最终动作。
 最终动作后：
 
 1. 不再次点击；
-2. 读取当前 URL 和最新 snapshot；
-3. 获取站点原生正向/负向回执；
+2. 优先使用 `agent_browser_adapter.py final-click`（自动采集点击前基线并短时轮询捕获瞬时回执/新增业务请求）或 `browser_action_guard.py final-evaluate` 分析结果；仅当明确确认属于前端校验拦截、业务请求数为 0、URL 未变且监听无异常时，允许释放 fence 修正表单后再试（总交互上限 4 次）；
+3. 读取当前 URL 和最新 snapshot，获取站点原生正向/负向回执；
 4. 必要时检查 Console/Network、账号后台、授权邮箱或公开 listing；
-5. 仍无法判断时使用 `submission_outcome_unknown` 或邮件专用 unknown 状态。
+5. 仍无法判断时使用 `submission_outcome_unknown` 或邮件专用 unknown 状态；Complete 前自动校验状态与本机 journal / 观测证据的一致性。
 
 按钮禁用、表单清空、普通跳转、感谢页或 CLI timeout 都不能单独证明提交成功。
 

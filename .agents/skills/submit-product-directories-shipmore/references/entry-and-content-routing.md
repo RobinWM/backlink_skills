@@ -35,7 +35,7 @@ official_contact_email
 - `directory_listing`：目录收录表单，目标是公开展示产品规范 URL；
 - `product_profile`：产品/工具资料页表单，目标是创建或更新产品资料；
 - `claim_listing`：认领已有产品列表，必须另行确认认领动作授权；
-- `blog_post`：已确认的**博客站**文章/博客发布入口（Brennan 2026-12-25：博客站以后直接发文）。worker 基于已验证 Product 事实撰写**一篇**文章并执行一次 Publish/Submit；结果按实际观察映射为 `published` / `awaiting_approval` / `submitted` / `submission_outcome_unknown` 等既有状态，不得发明新 submission status；
+- `blog_post`：已确认的**博客站**文章/博客发布入口（Brennan 2026-12-25：博客站以后直接发文）。worker 基于已验证 Product 事实撰写**一篇**文章并执行一次 Publish/Submit；保存草稿后先看同稿预览（无预览则重开草稿回读）确认排版、图片和真实规范外链无误后再发布；发布取得公开 URL 后，独立打开公开读者页核验文章正文与链接可见（若进入审核队列则按原生回执记 `awaiting_approval`）。结果按实际观察映射为 `published` / `awaiting_approval` / `submitted` / `submission_outcome_unknown` 等既有状态，不得发明新 submission status；
 - `official_contact_email`：目标站官方 Contact、投稿、资源推荐或合作页面提供的一对一联系邮箱。
 
 ### 禁止自动执行的内容入口
