@@ -207,9 +207,18 @@ class FinalActionJournal:
 
 
 def server_final_action_fence_enabled(env: dict[str, str] | None = None) -> bool:
+    """Default to enabled when API credentials are configured unless explicitly disabled."""
     source = env if env is not None else os.environ
-    value = (source.get(SERVER_FENCE_ENV) or "").strip().lower()
-    return value in {"1", "true", "yes", "on"}
+    raw = (source.get(SERVER_FENCE_ENV) or "").strip().lower()
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    has_api_config = bool(
+        (source.get("BACKLINK_APP_URL") or "").strip()
+        and (source.get("SHIPMORE_API_KEY") or "").strip()
+    )
+    return has_api_config
 
 
 def _build_queue_client_from_env(env: dict[str, str] | None = None) -> Any:

@@ -271,6 +271,7 @@ def test_adapter_final_click_releases_fence_on_client_block_then_captures_transi
     tmp_path, monkeypatch
 ):
     monkeypatch.setenv("SHIPMORE_FINAL_ACTION_JOURNAL_DIR", str(tmp_path))
+    monkeypatch.setenv("SHIPMORE_SERVER_FINAL_ACTION_FENCE", "0")
     monkeypatch.setattr("agent_browser_adapter.refresh_lease_from_env", lambda *a, **k: {"success": True})
 
     state = {"clicks": 0, "poll": 0}
@@ -328,6 +329,7 @@ def test_adapter_final_click_releases_fence_on_client_block_then_captures_transi
 def test_ego_guard_final_evaluate_releases_client_block_and_records_receipt(tmp_path, monkeypatch):
     monkeypatch.setenv("SHIPMORE_BROWSER_PROVIDER_LOCK_DIR", str(tmp_path / "locks"))
     monkeypatch.setenv("SHIPMORE_FINAL_ACTION_JOURNAL_DIR", str(tmp_path / "journals"))
+    monkeypatch.setenv("SHIPMORE_SERVER_FINAL_ACTION_FENCE", "0")
     monkeypatch.setenv("BACKLINK_BROWSER_PROVIDER", "ego-browser")
     monkeypatch.setenv("BACKLINK_WORKER_ID", "worker-01")
     monkeypatch.delenv("SHIPMORE_MANAGED_LEASE", raising=False)

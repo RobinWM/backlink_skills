@@ -18,6 +18,7 @@ from final_action_guard import (  # noqa: E402
     FinalActionJournal,
     prepare_server_final_action_from_env,
     release_server_client_block_from_env,
+    server_final_action_fence_enabled,
 )
 from shipmore_queue_client import (  # noqa: E402
     ShipmoreClientError,
@@ -315,9 +316,9 @@ def test_server_final_action_fence_integrates_with_adapter_and_blocks_cross_host
             "BACKLINK_APP_URL": "https://shipmore.example",
             "SHIPMORE_API_KEY": "test-key",
             "BACKLINK_WORKER_ID": "worker-b",
-            "SHIPMORE_SERVER_FINAL_ACTION_FENCE": "1",
         },
     )
+    adapter.env.pop("SHIPMORE_SERVER_FINAL_ACTION_FENCE", None)
     with pytest.raises(AgentBrowserError, match="final_action_already_prepared"):
         adapter.final_click("submit", "@e1", observe=False)
     assert clicked["count"] == 0
@@ -386,6 +387,26 @@ def test_managed_worker_handles_queue_waiting_and_closing_visual_lock(tmp_path, 
     assert read_lock_status(tmp_path / "visual.lock")["locked"] is False
     assert launched_envs[0]["SHIPMORE_SCHEDULE_PHASE"] == "closing"
     assert launched_envs[0]["SHIPMORE_CROSS_HOST_TAKEOVER"] == "1"
+
+
+def test_server_fence_defaults_on_when_api_configured_and_respects_override():
+    assert server_final_action_fence_enabled({
+        "BACKLINK_APP_URL": "https://shipmore.example",
+        "SHIPMORE_API_KEY": "key-1",
+    }) is True
+    assert server_final_action_fence_enabled({
+        "BACKLINK_APP_URL": "https://shipmore.example",
+        "SHIPMORE_API_KEY": "key-1",
+        "SHIPMORE_SERVER_FINAL_ACTION_FENCE": "0",
+    }) is False
+    assert server_final_action_fence_enabled({}) is False
+    assert server_final_action_fence_enabled({"SHIPMORE_SERVER_FINAL_ACTION_FENCE": "1"}) is True
+    with pytest.raises(FinalActionError, match="requires BACKLINK_APP_URL"):
+        prepare_server_final_action_from_env(
+            "item-x",
+            "submit",
+            env={"SHIPMORE_SERVER_FINAL_ACTION_FENCE": "1"},
+        )
 
 
 def test_phase3_cli_parsers_expose_new_commands():

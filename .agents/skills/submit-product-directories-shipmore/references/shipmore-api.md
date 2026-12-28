@@ -364,5 +364,5 @@ API key 缺失、401 或非 2xx：在 `exactResult` / `followUpNote` 记录人�
 详见 [RFC-SHIPMORE-BACKEND-PHASE3.md](../RFC-SHIPMORE-BACKEND-PHASE3.md)。本客户端已支持以下三期扩展操作（完全向后兼容老服务端/老 Worker）：
 
 - **异步延后（`operation: "defer"`）**：释放当前租约并将任务放回队列等待 `notBeforeAt`（`awaiting_email`）或转入批尾集中收尾阶段（`manual_verification` + `phase: "closing"`）；`recoveryNote` 严禁包含原始邮箱、凭据或带 query 的 token URL。
-- **跨主机原子 Fencing（`operation: "prepare_final_action"` / `"release_client_blocked_final_action"`）**：设置 `SHIPMORE_SERVER_FINAL_ACTION_FENCE=1` 后，`final_action_guard.py` 会在写入本地 journal 前先向服务端申请 `fenceToken` 与稳定 `completionEventId`，并在确认纯前端拦截且零业务请求时同步释放服务端 fence。未开启时仍由本机 durable journal 保底；若 `claim` 返回 `crossHostTakeover: true` 且无法证明原机未执行最终动作，只能只读核验或记 `submission_outcome_unknown`。
+- **跨主机原子 Fencing（`operation: "prepare_final_action"` / `"release_client_blocked_final_action"`）**：配置 `BACKLINK_APP_URL` + `SHIPMORE_API_KEY` 时默认启用（可显式设 `SHIPMORE_SERVER_FINAL_ACTION_FENCE=0` 关闭）。启用时 `final_action_guard.py` 会在写入本地 journal 前先向服务端申请 `fenceToken` 与稳定 `completionEventId`，并在确认纯前端拦截且零业务请求时同步释放服务端 fence。未开启或离机调试时由本机 durable journal 保底；若 `claim` 返回 `crossHostTakeover: true` 且无法证明原机未执行最终动作，只能只读核验或记 `submission_outcome_unknown`。
 - **目录公开经验写回（`POST /api/directories/{directoryId}/experiences`）**：通过 `scripts/site_experience_client.py` 追加经隐私硬校验的公开目录操作经验（可选、失败不阻断 `complete`）。
