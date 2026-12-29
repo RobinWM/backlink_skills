@@ -377,6 +377,7 @@ class ShipmoreQueueClient:
         provider: str | None = None,
         claim_phase: str | None = None,
         compact: bool = False,
+        lock_provider_flag: bool = False,
     ) -> dict[str, Any]:
         if claim_phase is not None and claim_phase not in CLAIM_PHASES:
             raise ShipmoreClientError(
@@ -394,7 +395,24 @@ class ShipmoreQueueClient:
             }
         )
         result = apply_debug_history_view(self.post(payload))
-        return apply_compact_claim_view(result) if compact else result
+        if compact:
+            result = apply_compact_claim_view(result)
+        if lock_provider_flag:
+            data = result.get('data')
+            run_item_id = data.get('id') if isinstance(data, dict) else None
+            if isinstance(run_item_id, str) and run_item_id.strip():
+                from browser_action_guard import (
+                    BrowserProviderGuardError,
+                    lock_provider,
+                )
+
+                try:
+                    lock_record = lock_provider(run_item_id, provider)
+                except BrowserProviderGuardError as exc:
+                    raise ShipmoreClientError(str(exc)) from exc
+                result = dict(result)
+                result['providerLock'] = lock_record
+        return result
 
     def defer(
         self,
@@ -689,6 +707,28 @@ class ShipmoreQueueClient:
                 journals.append(record)
         return journals
 
+    def _resolve_final_action_for_complete(
+        self,
+        run_item_id: str,
+        action_type: str,
+        outcome: str,
+    ) -> dict[str, Any]:
+        """Mark dispatched (if needed) and resolve the local final-action journal."""
+        try:
+            journal = FinalActionJournal(run_item_id, action_type)
+            record = journal.read()
+            if not record:
+                raise ShipmoreClientError(
+                    f'final-action journal not prepared for {run_item_id}/{action_type}'
+                )
+            if record.get('state') == 'attempting':
+                record = journal.mark_dispatched()
+            if record.get('state') not in {'confirmed', 'outcome_unknown', 'rejected'}:
+                record = journal.resolve(outcome)
+            return record
+        except FinalActionError as exc:
+            raise ShipmoreClientError(str(exc)) from exc
+
     def complete(self, args: argparse.Namespace) -> dict[str, Any]:
         if args.status == 'failed' and not (args.last_error or '').strip():
             raise ShipmoreClientError('--last-error is required when --status failed')
@@ -697,6 +737,24 @@ class ShipmoreQueueClient:
         ).strip():
             raise ShipmoreClientError(
                 '--public-listing-url is required when --submission-status published'
+            )
+
+        resolved_journal: dict[str, Any] | None = None
+        resolve_action = getattr(args, 'resolve_final_action', None)
+        if resolve_action:
+            final_outcome = getattr(args, 'final_outcome', None) or 'confirmed'
+            resolved_journal = self._resolve_final_action_for_complete(
+                args.run_item_id,
+                resolve_action,
+                final_outcome,
+            )
+
+        event_id = (getattr(args, 'event_id', None) or '').strip()
+        if not event_id and resolved_journal is not None:
+            event_id = str(resolved_journal.get('completionEventId') or '').strip()
+        if not event_id:
+            raise ShipmoreClientError(
+                '--event-id is required (or pass --resolve-final-action with a prepared journal)'
             )
 
         retry_diagnostic = None
@@ -747,7 +805,7 @@ class ShipmoreQueueClient:
         payload = compact_optional(
             {
                 'operation': 'complete',
-                'eventId': args.event_id,
+                'eventId': event_id,
                 'runItemId': args.run_item_id,
                 'workerId': self.require_worker_id(),
                 'status': args.status,
@@ -842,6 +900,11 @@ def build_parser() -> argparse.ArgumentParser:
         action='store_true',
         help='Omit bulky productMarkdown/productTemplate blobs from claim output to save context',
     )
+    claim.add_argument(
+        '--lock-provider',
+        action='store_true',
+        help='Lock browser provider immediately after claim in the same process',
+    )
     add_lease_arg(claim)
 
     defer = subparsers.add_parser(
@@ -910,7 +973,21 @@ def build_parser() -> argparse.ArgumentParser:
 
     complete = subparsers.add_parser('complete', help='Complete one leased Run Item')
     complete.add_argument('--run-item-id', required=True)
-    complete.add_argument('--event-id', required=True)
+    complete.add_argument(
+        '--event-id',
+        help='Completion event ID (optional when --resolve-final-action reads it from journal)',
+    )
+    complete.add_argument(
+        '--resolve-final-action',
+        choices=sorted(FINAL_ACTION_TYPES),
+        help='Auto-mark dispatched, resolve local final-action journal, and reuse its completionEventId',
+    )
+    complete.add_argument(
+        '--final-outcome',
+        choices=['confirmed', 'outcome_unknown', 'rejected'],
+        default='confirmed',
+        help='Outcome used with --resolve-final-action (default: confirmed)',
+    )
     complete.add_argument(
         '--status',
         required=True,
@@ -979,6 +1056,7 @@ def main() -> int:
                 provider=args.provider,
                 claim_phase=args.claim_phase,
                 compact=args.compact,
+                lock_provider_flag=args.lock_provider,
             )
         elif args.command == 'defer':
             result = client.defer(

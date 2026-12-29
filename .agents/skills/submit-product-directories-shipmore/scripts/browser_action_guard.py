@@ -245,6 +245,61 @@ def evaluate_final_action(
     }
 
 
+def final_finish(
+    run_item_id: str,
+    action_type: str,
+    *,
+    outcome: str,
+    before_url: str = "",
+    after_url: str = "",
+    before_texts: Any = None,
+    after_texts: Any = None,
+    new_requests: Any = (),
+    observer_failed: bool = False,
+    auto_release_client_block: bool = True,
+) -> dict[str, Any]:
+    """Combine final-dispatched, optional final-evaluate, and final-resolve in one step."""
+    journal = FinalActionJournal(run_item_id, action_type)
+    current = journal.read()
+    if not current:
+        raise FinalActionError("final-action journal has not been prepared")
+    if current.get("state") == "attempting":
+        current = journal.mark_dispatched()
+
+    has_evidence = bool(
+        before_url
+        or after_url
+        or before_texts
+        or after_texts
+        or new_requests
+        or observer_failed
+    )
+    evaluated: dict[str, Any] | None = None
+    if has_evidence:
+        evaluated = evaluate_final_action(
+            run_item_id,
+            action_type,
+            before_url=before_url,
+            after_url=after_url,
+            before_texts=before_texts if before_texts is not None else [],
+            after_texts=after_texts if after_texts is not None else [],
+            new_requests=new_requests,
+            observer_failed=observer_failed,
+            auto_release_client_block=auto_release_client_block,
+        )
+        if evaluated.get("fenceReleased"):
+            return evaluated
+
+    resolved = journal.resolve(outcome)
+    if evaluated is not None:
+        return resolved | {
+            "evidenceObservation": evaluated.get("evidenceObservation"),
+            "suggestedSubmissionStatus": evaluated.get("suggestedSubmissionStatus"),
+            "fenceReleased": False,
+        }
+    return resolved
+
+
 def evaluate_tab_budget(
     tabs_payload: Any,
     *,
@@ -301,6 +356,22 @@ def main() -> int:
         choices=["confirmed", "outcome_unknown", "rejected"],
     )
 
+    finish = sub.add_parser("final-finish")
+    finish.add_argument("--run-item-id", required=True)
+    finish.add_argument("--action-type", required=True, choices=sorted(FINAL_ACTION_TYPES))
+    finish.add_argument(
+        "--outcome",
+        required=True,
+        choices=["confirmed", "outcome_unknown", "rejected"],
+    )
+    finish.add_argument("--before-url", default="")
+    finish.add_argument("--after-url", default="")
+    finish.add_argument("--before-texts-json", default="[]")
+    finish.add_argument("--after-texts-json", default="[]")
+    finish.add_argument("--new-requests-json", default="[]")
+    finish.add_argument("--observer-failed", action="store_true")
+    finish.add_argument("--no-auto-release", action="store_true")
+
     tabs = sub.add_parser("tab-budget")
     tabs.add_argument("--tabs-json", required=True)
     tabs.add_argument("--max-tabs", type=int)
@@ -335,6 +406,19 @@ def main() -> int:
             )
         elif args.command == "final-resolve":
             result = FinalActionJournal(args.run_item_id, args.action_type).resolve(args.outcome)
+        elif args.command == "final-finish":
+            result = final_finish(
+                args.run_item_id,
+                args.action_type,
+                outcome=args.outcome,
+                before_url=args.before_url,
+                after_url=args.after_url,
+                before_texts=_parse_json_arg(args.before_texts_json, name="--before-texts-json"),
+                after_texts=_parse_json_arg(args.after_texts_json, name="--after-texts-json"),
+                new_requests=_parse_json_arg(args.new_requests_json, name="--new-requests-json"),
+                observer_failed=args.observer_failed,
+                auto_release_client_block=not args.no_auto_release,
+            )
         elif args.command == "tab-budget":
             keep = tuple(args.keep_label) if args.keep_label else DEFAULT_KEEP_LABELS
             result = evaluate_tab_budget(

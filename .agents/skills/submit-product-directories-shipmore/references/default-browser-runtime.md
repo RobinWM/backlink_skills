@@ -14,7 +14,13 @@ BACKLINK_BROWSER_PROVIDER=default
 
 ## 2. Provider 锁定
 
-claim 成功后、打开页面前执行：
+领取任务时可直接通过 `--lock-provider` 合并锁定（省去一次独立 CLI 调用）：
+
+```bash
+python3 scripts/shipmore_queue_client.py claim --run-id <runId> --compact --lock-provider
+```
+
+或单独执行：
 
 ```bash
 python3 scripts/browser_action_guard.py select --run-item-id <runItemId> --provider default
@@ -46,12 +52,15 @@ Submit、Publish、Claim、Gmail Send 仍严格只能执行一次：
    python3 scripts/browser_action_guard.py final-begin --run-item-id <runItemId> --action-type submit
    ```
    （配置 API 凭据时默认同步向服务端申请跨主机 `prepare_final_action` 原子 fence，并返回稳定 `completionEventId`。）
-2. 通过 Agent 自带浏览器执行**一次**最终点击；派发后标记：
+2. 通过 Agent 自带浏览器执行**一次**最终点击；
+3. 若页面已明确给出成功/审核中回执（无需前端校验重试），可直接使用合并命令一步完成 `dispatched → resolve → complete`（自动复用 journal 的 `completionEventId`）：
    ```bash
-   python3 scripts/browser_action_guard.py final-dispatched --run-item-id <runItemId> --action-type submit
+   python3 scripts/shipmore_queue_client.py complete \
+     --run-item-id <runItemId> \
+     --resolve-final-action submit --final-outcome confirmed \
+     --status completed --submission-status <published|awaiting_approval|...> ...
    ```
-3. 调用 `browser_action_guard.py final-evaluate` 评估点击前后文本与新增业务请求：仅确认纯前端校验拦截且业务请求数为 0、URL 未变、监听完整时才释放 fence 修表重填（总交互上限 4 次，复用同一 `completionEventId`）；否则保留 fence，读取站方真实回执后再调用 `final-resolve --outcome confirmed|outcome_unknown|rejected`。
-4. Complete 时复用 journal 的 `completionEventId`。
+   若疑似被纯前端校验拦截需要评估并释放 fence，使用 `browser_action_guard.py final-finish`（或分步执行 `final-dispatched` → `final-evaluate` → `final-resolve`）。
 
 ## 6. 认证、隐私与安全边界
 
