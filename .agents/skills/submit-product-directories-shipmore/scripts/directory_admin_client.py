@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from http_retry import TRANSIENT_TRANSPORT_ERRORS, urlopen_with_retry
@@ -241,7 +242,11 @@ def admin_sync_note(kind: str, *, ok: bool, status_code: int | None = None) -> s
     Format: 具体原因【报错信息】 when a raw status/detail exists; human reason only
     otherwise. Never includes secrets.
     """
-    subject = {'pricing': '定价', 'status': '状态'}.get(kind, kind)
+    subject = {
+        'pricing': '定价',
+        'status': '状态',
+        'submit_url': '提交入口',
+    }.get(kind, kind)
     if ok:
         return f'Admin {subject}同步成功'
     if status_code is None:
@@ -366,6 +371,49 @@ def reset_unavailable_streak(directory_id: str) -> dict[str, Any]:
     }
 
 
+def _normalize_http_url_for_compare(raw_url: str) -> tuple[str, str]:
+    """Return ``(normalized_url, normalized_host)`` for http(s) URL comparison."""
+    trimmed = require(raw_url, 'URL is required').strip()
+    parsed = urlsplit(trimmed)
+    scheme = parsed.scheme.lower()
+    if scheme not in {'http', 'https'} or not parsed.hostname:
+        raise DirectoryAdminError(f'Invalid http(s) URL: {raw_url}')
+    host = parsed.hostname.lower().rstrip('.')
+    if host.startswith('www.'):
+        host = host[4:]
+    return trimmed, host
+
+
+def _extract_directory_host(directory_url: str) -> str:
+    trimmed = require(directory_url, 'directoryUrl is required').strip()
+    if not trimmed.lower().startswith(('http://', 'https://')):
+        trimmed = f'https://{trimmed}'
+    _, host = _normalize_http_url_for_compare(trimmed)
+    return host
+
+
+def is_same_directory_domain(directory_url: str, submit_url: str) -> bool:
+    """True when submit_url shares the directory host or is a subdomain of it."""
+    dir_host = _extract_directory_host(directory_url)
+    _, submit_host = _normalize_http_url_for_compare(submit_url)
+    return submit_host == dir_host or submit_host.endswith(f'.{dir_host}')
+
+
+def _canonical_url_key(raw_url: str | None) -> str | None:
+    if raw_url is None or not raw_url.strip():
+        return None
+    trimmed = raw_url.strip()
+    if not trimmed.lower().startswith(('http://', 'https://')):
+        trimmed = f'https://{trimmed}'
+    parsed = urlsplit(trimmed)
+    host = (parsed.hostname or '').lower().rstrip('.')
+    if host.startswith('www.'):
+        host = host[4:]
+    path = (parsed.path or '/').rstrip('/') or '/'
+    query = f'?{parsed.query}' if parsed.query else ''
+    return f'{host}{path}{query}'
+
+
 class DirectoryAdminClient:
     def __init__(
         self,
@@ -455,6 +503,7 @@ class DirectoryAdminClient:
         status: str | None = None,
         rejected_reason: str | None = None,
         dofollow: bool | None = None,
+        submit_url: str | None = None,
     ) -> dict[str, Any]:
         safe_id = sanitize_directory_id(directory_id)
         payload: dict[str, Any] = {'directoryId': safe_id}
@@ -476,16 +525,25 @@ class DirectoryAdminClient:
             payload['rejectedReason'] = rejected_reason.strip()
         if dofollow is not None:
             payload['dofollow'] = bool(dofollow)
+        if submit_url is not None:
+            normalized_submit_url, _ = _normalize_http_url_for_compare(submit_url)
+            payload['submitUrl'] = normalized_submit_url
         if set(payload.keys()) == {'directoryId'}:
             raise DirectoryAdminError(
                 'update_directory requires at least one of pricing, status, '
-                'rejectedReason, or dofollow'
+                'rejectedReason, dofollow, or submitUrl'
             )
         result = self._request('PATCH', self.directories_url, payload)
         result['endpoint'] = 'directories'
         result['directoryId'] = safe_id
+        if 'pricing' in payload and 'status' not in payload and 'submitUrl' not in payload:
+            note_kind = 'pricing'
+        elif 'submitUrl' in payload and len(payload) == 2:
+            note_kind = 'submit_url'
+        else:
+            note_kind = 'directory'
         result['note'] = admin_sync_note(
-            'pricing' if 'pricing' in payload and 'status' not in payload else 'directory',
+            note_kind,
             ok=bool(result.get('ok')),
             status_code=result.get('statusCode'),
         )
@@ -575,6 +633,70 @@ def sync_pricing_if_mismatch(
     }
 
 
+def sync_submit_url_if_changed(
+    client: DirectoryAdminClient | None,
+    *,
+    directory_id: str,
+    directory_url: str,
+    claim_submit_url: str | None,
+    observed_submit_url: str,
+) -> dict[str, Any]:
+    """PATCH submitUrl when a live same-domain entry differs from claim snapshot.
+
+    Admin sync is additive: callers still complete the Run Item as usual.
+    Cross-domain URLs are rejected safely without calling the API.
+    """
+    safe_id = sanitize_directory_id(directory_id)
+    normalized_observed, _ = _normalize_http_url_for_compare(observed_submit_url)
+    if not is_same_directory_domain(directory_url, normalized_observed):
+        return {
+            'synced': False,
+            'changed': False,
+            'rejectedDomainMismatch': True,
+            'directoryId': safe_id,
+            'claimSubmitUrl': claim_submit_url,
+            'observedSubmitUrl': normalized_observed,
+            'note': 'Admin 提交入口同步跳过【域名不匹配】',
+            'ok': False,
+        }
+
+    if _canonical_url_key(claim_submit_url) == _canonical_url_key(normalized_observed):
+        return {
+            'synced': False,
+            'changed': False,
+            'directoryId': safe_id,
+            'claimSubmitUrl': claim_submit_url,
+            'observedSubmitUrl': normalized_observed,
+            'note': None,
+            'ok': True,
+        }
+
+    if client is None:
+        return {
+            'synced': False,
+            'changed': True,
+            'directoryId': safe_id,
+            'claimSubmitUrl': claim_submit_url,
+            'observedSubmitUrl': normalized_observed,
+            'note': admin_sync_note('submit_url', ok=False, status_code=None),
+            'ok': False,
+            'statusCode': None,
+        }
+
+    result = client.update_directory(safe_id, submit_url=normalized_observed)
+    return {
+        'synced': bool(result.get('ok')),
+        'changed': True,
+        'directoryId': safe_id,
+        'claimSubmitUrl': claim_submit_url,
+        'observedSubmitUrl': normalized_observed,
+        'note': result.get('note'),
+        'ok': bool(result.get('ok')),
+        'statusCode': result.get('statusCode'),
+        'response': result,
+    }
+
+
 def maybe_reject_after_unavailable(
     client: DirectoryAdminClient | None,
     *,
@@ -656,6 +778,10 @@ def build_parser() -> argparse.ArgumentParser:
         choices=['true', 'false'],
         help='Optional dofollow flag',
     )
+    update.add_argument(
+        '--submit-url',
+        help='Optional updated same-domain submit URL (http/https)',
+    )
 
     status = subparsers.add_parser(
         'admin-update-directory-status',
@@ -686,6 +812,16 @@ def build_parser() -> argparse.ArgumentParser:
             'priority free > backlink > paid'
         ),
     )
+
+    sync_submit = subparsers.add_parser(
+        'sync-observed-submit-url',
+        parents=[common],
+        help='Sync Directory Admin submitUrl when live same-domain entry changed',
+    )
+    sync_submit.add_argument('--directory-id', required=True)
+    sync_submit.add_argument('--directory-url', required=True)
+    sync_submit.add_argument('--claim-submit-url', default=None)
+    sync_submit.add_argument('--observed-submit-url', required=True)
 
     note_unavailable = subparsers.add_parser(
         'note-unavailable',
@@ -752,6 +888,7 @@ def main() -> int:
                 status=args.status,
                 rejected_reason=args.rejected_reason,
                 dofollow=dofollow,
+                submit_url=args.submit_url,
             )
         elif args.command == 'admin-update-directory-status':
             client = _client_from_args(args)
@@ -772,6 +909,24 @@ def main() -> int:
                 directory_id=args.directory_id,
                 claim_pricing=args.claim_pricing,
                 observed_pricing=args.observed_pricing,
+            )
+        elif args.command == 'sync-observed-submit-url':
+            api_key = resolve_admin_api_key(getattr(args, 'api_key', None))
+            client = None
+            if api_key and args.base_url:
+                client = DirectoryAdminClient(
+                    base_url=require(args.base_url, 'Missing Shipmore base URL.'),
+                    api_key=api_key,
+                    timeout=args.timeout,
+                )
+            elif api_key:
+                client = _client_from_args(args)
+            result = sync_submit_url_if_changed(
+                client,
+                directory_id=args.directory_id,
+                directory_url=args.directory_url,
+                claim_submit_url=args.claim_submit_url,
+                observed_submit_url=args.observed_submit_url,
             )
         elif args.command == 'note-unavailable':
             if args.skip_admin_reject:
@@ -808,6 +963,7 @@ def main() -> int:
         # exit 0 after producing a non-secret note so workers can still complete.
         soft_commands = {
             'sync-observed-pricing',
+            'sync-observed-submit-url',
             'note-unavailable',
             'note-reachable-attempt',
         }

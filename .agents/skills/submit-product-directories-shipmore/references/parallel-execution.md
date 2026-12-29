@@ -56,9 +56,10 @@ Pool 不会自动重启失败 worker，因为无条件 restart 可能掩盖最�
 
 ## 并发上限
 
-默认 4，硬上限 16。实际值根据 CPU、RAM、browser crash、lease timeout、OAuth/Gmail 拥塞和页面平均耗时调节。
+- **命令行 Worker Pool（`agent-browser`）**：默认 4，硬上限 16（日常推荐 `--concurrency 2` 或 `3`）。实际值根据 CPU、RAM、browser crash、lease timeout、OAuth/Gmail 拥塞和页面平均耗时调节。
+- **Agent 内置浏览器（`default`）**：可通过主会话拆出 **2–3 个并发子代理**，各自持有独立 `BACKLINK_WORKER_ID` 与独立 `tabId`，只跑 `--claim-phase regular`，遇到人工验证用 `defer --phase closing` 统一交由主会话收尾（详见 [default-browser-runtime.md](default-browser-runtime.md) 第 7 节）。
 
-不允许多个生产 worker 共用默认 agent-browser session，也不使用共享人类 Chrome + 多 tab 作为主并发模型。
+不允许多个生产 `agent-browser` worker 共用默认 session，也不使用共享人类 Chrome + 多 tab 作为主并发模型。
 
 ## Pool 启动预检
 

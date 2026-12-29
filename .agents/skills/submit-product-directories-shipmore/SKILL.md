@@ -70,7 +70,7 @@ SHIPMORE_CONCURRENCY=<optional worker-pool size, default 4>
 SHIPMORE_DEBUG_IGNORE_HISTORY=0|1  # debug only; default 1
 ```
 
-`SHIPMORE_API_KEY` 是 Dashboard 个人 API key。Queue（claim/heartbeat/complete/recover）与 `POST /api/outbound-links` 必须发送 `x-api-key: <SHIPMORE_API_KEY>`；生产不再接受共享 `BACKLINK_AGENT_TOKEN` 或 `Authorization: Bearer`。Directory Admin（纠正 `directoryPricing`、连续 `unavailable` ×3 → `rejected`）可选：优先复用同一 `SHIPMORE_API_KEY` + `x-api-key`，由服务端做 admin-role 校验（仍在落地）；缺失或调用失败不得阻断 Run Item 完成。不要配置共享 `DIRECTORY_ADMIN_API_TOKEN`。绝不要打印 API key。
+`SHIPMORE_API_KEY` 是 Dashboard 个人 API key。Queue（claim/heartbeat/complete/recover）与 `POST /api/outbound-links` 必须发送 `x-api-key: <SHIPMORE_API_KEY>`；生产不再接受共享 `BACKLINK_AGENT_TOKEN` 或 `Authorization: Bearer`。Directory Admin（纠正 `directoryPricing`、更新失效的同域名 `submitUrl` via `sync-observed-submit-url`、连续 `unavailable` ×3 → `rejected`）可选：优先复用同一 `SHIPMORE_API_KEY` + `x-api-key`，由服务端做 admin-role 校验；缺失或调用失败不得阻断 Run Item 完成。不要配置共享 `DIRECTORY_ADMIN_API_TOKEN`。绝不要打印 API key。
 
 完整环境变量模板见 [`example.env`](example.env)。其中包含用户配置项、可选路径覆盖项以及 managed runtime 自动注入的内部变量。
 

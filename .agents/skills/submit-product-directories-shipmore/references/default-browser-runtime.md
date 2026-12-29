@@ -58,3 +58,16 @@ Submit、Publish、Claim、Gmail Send 仍严格只能执行一次：
 - 认证业务顺序完全遵循 [account-authentication.md](account-authentication.md)。
 - 遇到登录或人工验证（CAPTCHA / Turnstile）且内置浏览器支持实时共享画面时，可交由用户在界面直接完成，随后回到原标签页核验站方真实状态再继续。
 - 严禁绕过 CAPTCHA、Turnstile 或访问控制；严禁把邮箱、密码、OTP、magic link、Cookie 或 token URL 写入日志、截图或 Shipmore evidence。
+
+## 7. 2–3 并发执行规范（T3 Code / 多 Subagent 模式）
+
+当需要加速单次 Run（建议 2–3 并发，勿超过 3 以避免内置浏览器争抢）时，遵循以下硬约束：
+
+1. **独立 Worker 身份**：主会话为每个并发子代理分配全局唯一的 `BACKLINK_WORKER_ID`（例如 `<prefix>-01`、`<prefix>-02`、`<prefix>-03`），共享同一个 `runId`，不得共用 `workerId`；
+2. **独占标签页隔离**：每个子代理启动时调用 `preview_open(reuseExistingTab=false)` 创建自己的专属主 `tabId`，并仅对自己打开的 `tabId`（及其衍生的 OAuth/弹窗页）执行 `preview_navigate` / `preview_click` / `preview_close`，**严禁切换或关闭其他并发 worker 的标签页**；
+3. **两阶段调度（Regular 并行 + Closing 集中收尾）**：
+   - 并发子代理使用 `shipmore_queue_client.py claim --run-id <runId> --claim-phase regular --compact`（第 1 条除外）只领取常规站；
+   - 遇到需等待邮件验证的站，调用 `defer --reason awaiting_email --phase regular --not-before-at <+3m>` 立即释放去跑下一站；
+   - 遇到 TOTP / CAPTCHA / 人工验证的站，调用 `defer --reason manual_verification --phase closing` 推入收尾阶段，不阻塞并行队列；
+   - 当所有并发子代理都收到 `queue_empty` 或 `queue_waiting` 退出后，由**主会话单线程**调用 `claim --claim-phase closing` 逐一与用户协作完成剩余人工验证项。
+4. **共享登录态注意**：`default` 浏览器多个标签页共享同一浏览器 profile/Cookie，OAuth 弹窗若短暂抢占焦点，子代理必须始终显式携带自己的 `tabId` 执行后续操作，并在操作前重新 `preview_snapshot`。
