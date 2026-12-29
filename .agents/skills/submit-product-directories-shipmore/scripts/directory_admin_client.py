@@ -20,6 +20,8 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from http_retry import TRANSIENT_TRANSPORT_ERRORS, urlopen_with_retry
+
 
 DEFAULT_TIMEOUT_SECONDS = 30
 DEFAULT_UNAVAILABLE_STREAK_ROOT = Path.home() / '.shipmore' / 'directory-unavailable'
@@ -406,9 +408,11 @@ class DirectoryAdminClient:
             headers=self.auth_headers(),
         )
         try:
-            with urlopen(request, timeout=self.timeout) as response:
-                status_code = getattr(response, 'status', None) or response.getcode()
-                raw = response.read().decode('utf-8')
+            status_code, raw = urlopen_with_retry(
+                request,
+                timeout=self.timeout,
+                opener=urlopen,
+            )
         except HTTPError as exc:
             raw = exc.read().decode('utf-8', errors='replace')
             try:
@@ -420,11 +424,12 @@ class DirectoryAdminClient:
                 'statusCode': exc.code,
                 'error': error_body,
             }
-        except URLError as exc:
+        except TRANSIENT_TRANSPORT_ERRORS as exc:
+            reason = getattr(exc, 'reason', exc)
             return {
                 'ok': False,
                 'statusCode': None,
-                'error': {'reason': str(exc.reason)},
+                'error': {'reason': str(reason)},
             }
 
         parsed: Any

@@ -17,6 +17,7 @@ from urllib.request import Request, urlopen
 
 from diagnostic_sanitizer import CREDENTIAL_TEXT_RE, EMAIL_RE, HTTP_URL_RE
 from final_action_guard import FinalActionError, FinalActionJournal, FINAL_ACTION_TYPES
+from http_retry import TRANSIENT_TRANSPORT_ERRORS, urlopen_with_retry
 from runtime_cleanup import RuntimeCleanupError, mark_terminal_session
 from submission_evidence import CompleteEvidenceValidator, CompleteValidationError
 
@@ -185,6 +186,33 @@ def apply_debug_history_view(result: dict[str, Any]) -> dict[str, Any]:
     return debug_result
 
 
+COMPACT_CLAIM_OMIT_FIELDS = (
+    'productMarkdown',
+    'productTemplate',
+)
+
+
+def apply_compact_claim_view(result: dict[str, Any]) -> dict[str, Any]:
+    """Omit bulky product markdown blobs after the first claim in a run."""
+    data = result.get('data')
+    if not isinstance(data, dict):
+        return result
+
+    compact_data = dict(data)
+    omitted: list[str] = []
+    for field in COMPACT_CLAIM_OMIT_FIELDS:
+        if field in compact_data:
+            compact_data.pop(field, None)
+            omitted.append(field)
+
+    compact_result = dict(result)
+    compact_result['data'] = compact_data
+    compact_result['compactView'] = True
+    if omitted:
+        compact_result['omittedFields'] = omitted
+    return compact_result
+
+
 def normalize_http_url(url: str) -> str:
     trimmed = url.strip()
     if not trimmed:
@@ -313,8 +341,11 @@ class ShipmoreQueueClient:
         )
 
         try:
-            with urlopen(request, timeout=self.timeout) as response:
-                raw = response.read().decode('utf-8')
+            _, raw = urlopen_with_retry(
+                request,
+                timeout=self.timeout,
+                opener=urlopen,
+            )
         except HTTPError as exc:
             raw = exc.read().decode('utf-8', errors='replace')
             try:
@@ -324,8 +355,9 @@ class ShipmoreQueueClient:
             raise ShipmoreClientError(
                 f'HTTP {exc.code}: {json.dumps(error_body, ensure_ascii=False)}'
             ) from exc
-        except URLError as exc:
-            raise ShipmoreClientError(f'Network error: {exc.reason}') from exc
+        except TRANSIENT_TRANSPORT_ERRORS as exc:
+            reason = getattr(exc, 'reason', exc)
+            raise ShipmoreClientError(f'Network error: {reason}') from exc
 
         try:
             parsed = json.loads(raw)
@@ -344,6 +376,7 @@ class ShipmoreQueueClient:
         host_id: str | None = None,
         provider: str | None = None,
         claim_phase: str | None = None,
+        compact: bool = False,
     ) -> dict[str, Any]:
         if claim_phase is not None and claim_phase not in CLAIM_PHASES:
             raise ShipmoreClientError(
@@ -360,8 +393,8 @@ class ShipmoreQueueClient:
                 'claimPhase': claim_phase,
             }
         )
-        result = self.post(payload)
-        return apply_debug_history_view(result)
+        result = apply_debug_history_view(self.post(payload))
+        return apply_compact_claim_view(result) if compact else result
 
     def defer(
         self,
@@ -804,6 +837,11 @@ def build_parser() -> argparse.ArgumentParser:
     claim.add_argument('--host-id', default=env('SHIPMORE_WORKER_INSTANCE_ID'))
     claim.add_argument('--provider', default=env('BACKLINK_BROWSER_PROVIDER'))
     claim.add_argument('--claim-phase', choices=CLAIM_PHASES)
+    claim.add_argument(
+        '--compact',
+        action='store_true',
+        help='Omit bulky productMarkdown/productTemplate blobs from claim output to save context',
+    )
     add_lease_arg(claim)
 
     defer = subparsers.add_parser(
@@ -940,6 +978,7 @@ def main() -> int:
                 host_id=args.host_id,
                 provider=args.provider,
                 claim_phase=args.claim_phase,
+                compact=args.compact,
             )
         elif args.command == 'defer':
             result = client.defer(

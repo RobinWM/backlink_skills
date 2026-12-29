@@ -15,6 +15,7 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 from diagnostic_sanitizer import CREDENTIAL_TEXT_RE, EMAIL_RE, HTTP_URL_RE
+from http_retry import TRANSIENT_TRANSPORT_ERRORS, urlopen_with_retry
 
 
 DEFAULT_TIMEOUT_SECONDS = 30
@@ -145,12 +146,16 @@ class SiteExperienceClient:
             },
         )
         try:
-            with urlopen(request, timeout=self.timeout) as response:
-                raw = response.read().decode("utf-8")
+            _, raw = urlopen_with_retry(
+                request,
+                timeout=self.timeout,
+                opener=urlopen,
+            )
         except HTTPError as exc:
             raise SiteExperienceError(f"HTTP {exc.code}") from exc
-        except URLError as exc:
-            raise SiteExperienceError(f"network error: {exc.reason}") from exc
+        except TRANSIENT_TRANSPORT_ERRORS as exc:
+            reason = getattr(exc, "reason", exc)
+            raise SiteExperienceError(f"network error: {reason}") from exc
 
         try:
             parsed = json.loads(raw)

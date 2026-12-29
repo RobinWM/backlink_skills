@@ -22,9 +22,10 @@ python3 scripts/browser_action_guard.py select --run-item-id <runItemId> --provi
 
 ## 3. 标签页与配额约束
 
-1. 每个 Run Item 使用独立标签页完成目录页面、登录/OAuth、邮箱验证输入、表单、上传、最终动作和结果检查；
-2. 单 Run Item 活动页默认上限为 **10**（`SHIPMORE_MAX_ACTIVE_TABS=10`），登录弹窗、Gmail 辅助页、查重页等均计入配额；用完后及时关闭辅助页，可用 `python3 scripts/browser_action_guard.py tab-budget --tabs-json '<json>'` 检查配额与可安全回收的辅助页；
-3. 页面导航、弹窗、OAuth 返回或验证完成后，必须重新读取最新实时页面 snapshot/状态，不复用旧定位器。
+1. 打开新目录页前先调用 `preview_status` 检查当前标签页列表；若已有前一个已完成/已关闭任务遗留的空闲标签页，优先复用该标签页直接 `preview_navigate`，避免无谓 `preview_open` 和重复冷启动；
+2. 同一 Run 从第 2 条任务起（已读取过产品信息后），优先使用 `python3 scripts/shipmore_queue_client.py claim --run-id <runId> --compact` 省略重复的 `productMarkdown` 大文本，降低上下文膨胀；
+3. 单 Run Item 活动页默认上限为 **10**（`SHIPMORE_MAX_ACTIVE_TABS=10`），登录弹窗、Gmail 辅助页、查重页等均计入配额；用完后及时关闭辅助页，可用 `python3 scripts/browser_action_guard.py tab-budget --tabs-json '<json>'` 检查配额与可安全回收的辅助页；
+4. 页面导航、弹窗、OAuth 返回或验证完成后，必须重新读取最新实时页面 snapshot/状态，不复用旧定位器。
 
 ## 4. Lease mutation gate
 
