@@ -17,7 +17,7 @@ from diagnostic_sanitizer import (
 
 
 POSITIVE_SIGNAL_KINDS = frozenset({"submitted", "received", "review", "backend_success"})
-NEGATIVE_SIGNAL_KINDS = frozenset({"challenge", "client_validation", "error", "placeholder"})
+NEGATIVE_SIGNAL_KINDS = frozenset({"challenge", "client_validation", "error", "placeholder", "rate_limited"})
 POSITIVE_SUBMISSION_STATUSES = frozenset({"submitted", "awaiting_approval", "published"})
 EMAIL_ONLY_STATUSES = frozenset({"email_sent_awaiting_reply", "email_send_outcome_unknown"})
 NO_ACTION_SURFACES = frozenset({
@@ -61,15 +61,32 @@ _SIGNAL_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         ),
     ),
     (
+        "rate_limited",
+        re.compile(
+            r"(?i)(?:daily\s+(?:free\s+)?(?:quota|limit|slots?)\s+(?:reached|exceeded|full|exhausted)|"
+            r"(?:free\s+)?(?:quota|limit)\s+(?:reached|exceeded)\s+(?:for\s+)?today|"
+            r"no\s+(?:more\s+)?free\s+slots?\s+(?:left|available|remaining)|"
+            r"too\s+many\s+requests|rate\s+limit(?:ed|\s+exceeded)?|"
+            r"(?:try|come\s+back)\s+again\s+tomorrow|"
+            r"(?:当日|今日).{0,12}(?:免费)?(?:名额|配额|额度|次数)(?:已满|用完|耗尽|达到上限)|"
+            r"(?:免费)?(?:名额|配额)已满|达到每日上限|请明天再试)",
+        ),
+    ),
+    (
         "client_validation",
         re.compile(
             r"(?i)(?:this\s+field\s+is\s+required|required\s+field|"
-            r"please\s+(?:fill\s+(?:out|in)|enter|provide|select|complete)\s+(?:this|all|a\s+valid|the\s+required)|"
-            r"invalid\s+(?:email|url|website|format|value|input)|"
+            r"(?:name|title|description|tagline|category|tags?|email|url|website|logo|image|field)\s+"
+            r"(?:is\s+required|cannot\s+be\s+(?:empty|blank)|must\s+not\s+be\s+empty)|"
+            r"please\s+(?:fill\s+(?:out|in)|enter|provide|select|choose|check|agree|accept|complete)\s+"
+            r"(?:this|all|a\s+valid|at\s+least|the\s+required|to\s+the|an?\s+(?:category|option|tag|file|image|logo|value|field))|"
+            r"you\s+must\s+(?:agree|accept|select|enter|provide)|"
+            r"invalid\s+(?:email|url|website|format|value|input|field)|"
             r"(?:email|url|website|field)\s+is\s+(?:required|invalid)|"
             r"must\s+be\s+a\s+valid\s+(?:url|email)|"
-            r"too\s+(?:short|long)|at\s+least\s+\d+\s+characters|"
-            r"请填写(?:此|必填|有效)|此字段为必填|字段必填|格式(?:错误|不正确|无效))",
+            r"too\s+(?:short|long)|at\s+least\s+\d+\s+characters|no\s+more\s+than\s+\d+\s+characters|"
+            r"请填写(?:此|必填|有效)|此字段为必填|字段必填|不能为空|请选择|请勾选|请同意|"
+            r"格式(?:错误|不正确|无效)|至少(?:需要)?\s*\d+\s*个?字|不能超过\s*\d+\s*个?字)",
         ),
     ),
     (
@@ -135,6 +152,12 @@ _WEAK_EXACT_RESULT_RE = re.compile(
 _CONTRADICTORY_POSITIVE_EXACT_RESULT_RE = re.compile(
     r"(?i)(?:submission\s+failed|failed\s+to\s+submit|not\s+submitted|outcome\s+unknown|"
     r"提交失败|提交未成功|未提交|结果不明|发信失败)"
+)
+_TEMPORARY_RATE_LIMIT_EXACT_RESULT_RE = re.compile(
+    r"(?i)(?:\bhttp\s*429\b|\b429\b|too\s+many\s+requests|rate\s+limit|"
+    r"daily\s+(?:free\s+)?(?:quota|limit|slots?)\s+(?:reached|exceeded|full)|"
+    r"(?:当日|今日).{0,12}(?:免费)?(?:名额|配额|额度|次数)(?:已满|用完|达到上限)|"
+    r"(?:免费)?(?:名额|配额)已满|达到每日上限)"
 )
 
 
@@ -332,7 +355,15 @@ def _collect_network_signals(
         status = req.get("status")
         if isinstance(status, int):
             statuses.append(status)
-            if status >= 400:
+            if status == 429:
+                signals.append(
+                    EvidenceSignal(
+                        kind="rate_limited",
+                        summary="HTTP 429 temporary quota or rate limit",
+                        source="network",
+                    )
+                )
+            elif status >= 400:
                 signals.append(
                     EvidenceSignal(
                         kind="error",
@@ -387,6 +418,19 @@ def evaluate_submission_evidence(
             url_changed=False,
             observer_failed=False,
             can_unlock_journal=True,
+        )
+
+    # Temporary quota exhaustion or HTTP 429 is retryable later, never a permanent rejection.
+    if "rate_limited" in kinds:
+        return SubmissionObservation(
+            observation="rate_limited",
+            suggested_status="form_in_progress",
+            matched_requests=matched_requests,
+            response_statuses=tuple(statuses),
+            signals=all_signals,
+            url_changed=url_changed,
+            observer_failed=observer_failed,
+            can_unlock_journal=False,
         )
 
     # Any error, placeholder, or verification challenge vetoes a positive receipt.
@@ -455,6 +499,11 @@ class CompleteEvidenceValidator:
     ) -> None:
         self._check_channel_and_surface(submission_status, action_channel, content_surface)
         self._check_privacy(exact_result, last_error, evidence_reference, follow_up_note)
+        self._check_rate_limit_not_rejected(
+            submission_status=submission_status,
+            exact_result=exact_result,
+            submission_evidence=submission_evidence,
+        )
         self._check_positive_result_claims(
             status=status,
             submission_status=submission_status,
@@ -509,6 +558,33 @@ class CompleteEvidenceValidator:
                 raise CompleteValidationError(
                     f"{name} must not contain credentials, tokens, cookies, or OTP values"
                 )
+
+    def _check_rate_limit_not_rejected(
+        self,
+        *,
+        submission_status: str,
+        exact_result: str | None,
+        submission_evidence: Mapping[str, Any] | None,
+    ) -> None:
+        if submission_status != "rejected":
+            return
+        if submission_evidence is not None:
+            observation = str(submission_evidence.get("observation") or "").strip()
+            signals = submission_evidence.get("signals") or []
+            has_rate_limit_signal = any(
+                isinstance(item, Mapping) and item.get("kind") == "rate_limited"
+                for item in signals
+            )
+            if observation == "rate_limited" or has_rate_limit_signal:
+                raise CompleteValidationError(
+                    "temporary rate limit / daily quota exhaustion (HTTP 429) must not be "
+                    "completed as permanent 'rejected'; block with followUpAt for next-day retry"
+                )
+        if exact_result and _TEMPORARY_RATE_LIMIT_EXACT_RESULT_RE.search(exact_result):
+            raise CompleteValidationError(
+                "exactResult indicates temporary HTTP 429 / daily quota limit; "
+                "do not mark as permanent 'rejected'"
+            )
 
     def _check_positive_result_claims(
         self,

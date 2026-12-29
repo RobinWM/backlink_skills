@@ -24,7 +24,7 @@
 - [ ] 站内重复查询已完成，且候选结果已核对实际出站 URL；
 - [ ] `evidenceReference` 已引用入口和重复检查证据；
 - [ ] 未选择未经授权的付费、推广、DNS、额外站点编辑或其他法律/财务动作；Shipmore outbound-link endpoint 完成的 reciprocal/backlink 不属于“未经授权互链”；
-- [ ] 如果目录出现 backlink/reciprocal/permanent/badge 要求，已先走 Shipmore outbound-link；纯 backlink/reciprocal/permanent 场景在验证通过后没有再错误进入 Badge 安装分支；
+- [ ] 如果目录出现 backlink/reciprocal/permanent/badge 要求，已先完成账号认证、去重与必填资料核验，确认可提交后再走 Shipmore outbound-link；纯 backlink/reciprocal/permanent 场景在验证通过后没有再错误进入 Badge 安装分支；
 - [ ] 必需 backlink 已注册并通过 Product 首页精确 hostname/path 验证；
 - [ ] 如果目录明确要求精确 listing URL，已从实时目录页面/响应验证该 URL，与当前 Directory hostname 一致，并通过 `--linked-href` 注册；没有猜测 listing 路径；
 - [ ] 如果是 badge 场景，已把表单推进到最终动作前的最后安全阶段；verifier 之前 disabled、隐藏或要求先完整填表时，没有因此提前停止；
@@ -70,7 +70,7 @@ unknown — no action
 ## B. 结果判断后
 
 - [ ] 重新读取当前页面、路由和原生文本，并确认最终动作后的当前 URL 与最新 snapshot；
-- [ ] 记录与当前动作对应的原生正向或负向回执，并核对 `final-click` / `final-evaluate` 观测证据（仅确认前端校验拦截且业务请求为 0、URL 未变时才允许释放 fence 重填）；
+- [ ] 记录与当前动作对应的原生正向或负向回执，并核对 `final-click` / `final-evaluate` 观测证据（点击前确认监听覆盖 `document` POST 与 `xhr/fetch`；0 业务请求且 URL 未变时已排查 `:invalid` / `aria-invalid` / 报错文本，仅确认前端校验拦截且监听完整时释放 fence 重填；HTTP 429 或当日免费配额已满时未误判为永久 `rejected`）；
 - [ ] 如为 `blog_post` 且已取得公开 URL，已独立打开公开读者页确认正文与外链可见；
 - [ ] 在可用时检查后端/账号历史、授权邮箱或公开页面；
 - [ ] 不把点击、跳转、表单清空、草稿或普通感谢页单独当作成功；
@@ -83,6 +83,7 @@ unknown — no action
 - [ ] 发送 `complete` 前租约仍有效，必要时已 heartbeat；
 - [ ] 若实时定价枚举与 claim `directoryPricing` 不一致，已在 Complete 前调用 Directory Admin 定价同步（或已记录非机密失败 note）；单路径已正确分类（Free/$0 但仍要求 badge/reciprocal/backlink → `backlink`，绝非 `free`）；多路径观察在分类正确后按 `free` > `backlink` > `paid` 收敛；未发明金额；
 - [ ] 若本次为站点不可达含义的 `unavailable`，已累计连续次数（优先 Shipmore 历史，否则本地计数）；第 3 次已尝试 Admin `status=rejected`（或已记录失败 note）；Run Item 仍 Complete 为 `unavailable`；
+- [ ] 若页面证明站点永久不接收软件产品，已先写公开 `site_experience`，再仅使用白名单原因 `local_business_only` / `press_release_only` / `non_product_directory` 调用 `note-permanent-ineligible --evidence-confirmed`；Product-specific、beta-only、临时限流和登录/验证阻断不得触发目录下架；
 - [ ] 若本次为成功的非 `unavailable` 结果，已重置该 `directoryId` 的连续 unavailable 计数；
 - [ ] 未对无关 submission status 调用 Directory Admin API；未打印 `SHIPMORE_API_KEY`；
 - [ ] 记录 `checklist PASS` 或 `checklist FAIL: <reason>`。

@@ -120,7 +120,7 @@ SHIPMORE_DEBUG_IGNORE_HISTORY=0|1  # debug only; default 1
 3. 正常模式下，在浏览器操作前检查返回的既有 Submission 快照；调试模式（`debugHistoryIgnored=true`）跳过历史生命周期判断，从当前网站重新观察。
 4. 正常模式下，如果快照已经证明不应进行新的表单操作，则将 Run Item 以 `skipped` 完成并保留当前 submission status；调试模式不得因为被屏蔽的历史状态提前跳过，但仍必须执行当前站点的实时重复项检查。
 5. Managed runtime（`SHIPMORE_MANAGED_LEASE=1`）必须由 `scripts/lease_keeper.py` 自动维护 heartbeat，并通过 lease guard 阻止失去租约后的浏览器可变操作；direct/manual 模式仍需在任何可变操作前和耗时步骤后显式 heartbeat。300 秒租约默认每 60 秒自动 heartbeat。
-6. 按 [references/worker-loop.md](references/worker-loop.md) 的强制预检顺序执行：不可用 → 仅付费 → 必需 backlink 注册与验证 → 其他不符合资格 → 既有生命周期/重复项 → 入口和内容面分类 → 已授权的账号登录/注册/邮箱验证 → 缺少已验证资料 → 其他验证 → 可变表单操作。
+6. 按 [references/worker-loop.md](references/worker-loop.md) 的强制预检顺序执行：不可用 → 仅付费 → 必需 backlink/badge 只读识别与定价同步（**先不挂链**） → 其他不符合资格 → 既有生命周期/重复项 → 入口和内容面分类 → 已授权的账号登录/注册/邮箱验证（含环境能力预检短路） → 缺少已验证资料 → 其他验证 → **必需 backlink 注册与首页验证** → 可变表单操作。
 7. 只执行真实且已授权的表单操作。可选的未知字段保持为空；只有在前置的终止性资格/政策检查通过后，才因必填未知字段阻塞任务。
 8. 按 [EXEC-CHECKLIST.md](EXEC-CHECKLIST.md) 在最终动作前执行检查单；有未通过项目时不得执行 Submit、Publish、Claim 或其他不可逆动作。`agent-browser` provider 使用 adapter `final-click`；`ego-browser` 与 `default` provider 必须使用 `browser_action_guard.py final-begin` 建立 durable fence 后才允许执行一次最终动作，并随后标记 dispatched/evaluate/resolve。任何 provider 都不得裸执行可重复的最终点击。
 9. 记录准确的页面/服务器结果，并在有证据时记录不透明的 evidence reference。
@@ -144,7 +144,7 @@ SHIPMORE_DEBUG_IGNORE_HISTORY=0|1  # debug only; default 1
 - 绝不要在 Shipmore evidence 中打印、持久化、截图或写入凭据、OTP、magic link 或邮箱内容。运行时凭据位于配置的仓库外部敏感文件中。
 - 绝不要绕过 CAPTCHA、Turnstile、邮箱验证、浏览器安全警告或站点访问控制。允许使用已授权邮箱完成站点正常的邮箱验证；不允许绕过或削弱验证。
 - 不得订阅 newsletter、接受可选推广、支付费用、手动修改 Product 网站、修改 DNS 或创建无关公开内容。必需的 backlink/badge 只能通过 Shipmore 已授权的 outbound-link endpoint 及下方验证流程处理。
-- 当目录出现 `backlink`、`reciprocal link`、`reciprocal backlink`、`permanent backlink`、`badge required` 或同义要求时，**这些文字本身绝不能作为 `ineligible` 依据**。必须先把它们视为 Shipmore outbound-link 候选：发送 heartbeat，使用当前 `runItemId` / `workerId` 调用 `POST /api/outbound-links`，并在任何目录表单操作前验证 Product 首页。
+- 当目录出现 `backlink`、`reciprocal link`、`reciprocal backlink`、`permanent backlink`、`badge required` 或同义要求时，**这些文字本身绝不能作为 `ineligible` 依据**。预检阶段只做识别与定价同步（`backlink`），**必须等账号认证通过、站内查重通过、必填资料齐备并确认可进入填表后**，再发送 heartbeat、使用当前 `runItemId` / `workerId` 调用 `POST /api/outbound-links` 并验证 Product 首页；严禁在尚未确认可登录或可完成邮箱验证前提前挂链。
 - 如果 outbound-link 注册并验证成功，且目录要求本质上只是“Product 网站存在指向目录的链接”，无论页面使用 backlink、reciprocal、permanent、badge 等措辞，都视为该前置条件已满足，**必须继续原始登录/表单/提交流程**，不得因为“需要互链”再次改判 `ineligible`。对于只要求 backlink/reciprocal/permanent backlink 的页面，禁止再寻找“Badge 变更入口”，也禁止以“不能修改 Product 网站”为理由停止。
 - 当页面使用 `badge` / `install badge` / `permanent badge` 等措辞时，outbound-link 首页验证成功后进入“Badge 验证待确认”阶段。若原生 `Verify Badge`、`Check Backlink`、`Verify`、`Continue` 或等价控件当前不可用、disabled、隐藏在后续步骤，或页面要求先填完整表单，**必须继续完成安全、可逆的表单准备以解锁 verifier**；不得因为 verifier 尚未解锁就停止。
 - 目录原生 Badge/Backlink 校验可以延后，但**必须发生在最终 Submit/Publish/Claim 之前**。verifier 可执行后实际执行一次，再根据实时结果判断。不得仅凭说明文字、示例 Badge HTML、图片展示、“permanent/dofollow”措辞或固定尺寸描述推断本次一定失败。
@@ -161,7 +161,7 @@ SHIPMORE_DEBUG_IGNORE_HISTORY=0|1  # debug only; default 1
 - 将 `productContactEmail` 视为表单输入，而不是日志材料。不要仅因为提交过它，就把它复制到 `exactResult`、证据标签或可分享的尝试记录中。
 - 点击、导航、清空表单、按钮禁用或普通感谢页本身都不能证明提交成功。
 - `submitted` 不等于 `published`。
-- 最终动作后优先使用 `agent_browser_adapter.py final-click`（默认开启点击前基线对比与瞬时回执轮询）或 `browser_action_guard.py final-evaluate` 区分**前端校验拦截**与**真实派发**：只有明确观测到前端校验拦截、业务请求数为 0、URL 未变且监听完整时，才允许自动释放本机 final-action fence 修正表单后重试（总交互上限 4 次）；除此之外一律保留 fence，结果不明时必须改为 `submission_outcome_unknown`，绝不能盲目再次点击 Submit。只要本机 final-action journal 处于 prepared/attempting/dispatched/outcome_unknown，都不得再次执行同一 action type。`shipmore_queue_client.py complete` 会在发送前自动校验状态与本机 journal / `--submission-evidence-json` / 渠道 / 内容面 / 隐私规则的一致性。
+- 最终动作后优先使用 `agent_browser_adapter.py final-click`（默认开启点击前基线对比与瞬时回执轮询）或 `browser_action_guard.py final-evaluate` 区分**前端校验拦截**、**临时限流/配额满（HTTP 429）**与**真实派发**：只有明确观测到前端校验拦截、业务请求数为 0、URL 未变且监听完整时，才允许自动释放本机 final-action fence 修正表单后重试（总交互上限 4 次）；点击前应确保监听覆盖 `document` POST 与 `xhr/fetch`，0 业务请求且 URL 未变时主动排查 `aria-invalid` / 表单报错文本 / 控件遮挡；遇到 HTTP 429 或当日免费名额已满时**不得**标为永久 `rejected`，应以 `blocked` + 次日 `followUpAt` 保留重试；除此之外一律保留 fence，结果不明时先对可公开查询目录做一次只读复核，仍无法证实接受时必须改为 `submission_outcome_unknown`，绝不能盲目再次点击 Submit。只要本机 final-action journal 处于 prepared/attempting/dispatched/outcome_unknown，都不得再次执行同一 action type。`shipmore_queue_client.py complete` 会在发送前自动校验状态与本机 journal / `--submission-evidence-json` / 渠道 / 内容面 / 隐私规则的一致性。
 - 当前 provider 出现超时、空响应、元素不存在、页面状态不明或写入校验失败时，不得直接重跑；按对应 runtime 文档获取新的只读证据后，只有下一步与上次实质不同才允许一次受控重试。Submit、Publish、Claim 和 Gmail Send 在任何 provider 下均不得重试。
 - **Complete `exactResult` / `lastError` 必须是人类能理解的原因**（Brennan）：格式为 `具体原因【报错信息】`。有原始站点/浏览器报错时，先写人类可读原因，再把原文放进全角方括号 `【…】`（过长则截断）；无原始报错时只写人类原因，例如 `AI 会员代充站，不是产品目录`。示例（AI Valley CF7）：`Contact Form 7 发信失败，提交未成功【There was an error trying to send your message. Please try again later. (wpcf7-form failed)】`。不得只贴原始堆栈、selector 失败串或未解释的英文报错。
 - 不得把原始邮箱、电话、密码、OTP、magic link、Cookie、session ID、token URL、本机路径或进程参数写入 `lastError`、`exactResult`、`evidenceReference`、`followUpNote` 或 retry diagnostic。

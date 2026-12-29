@@ -25,6 +25,8 @@ from directory_admin_client import (  # noqa: E402
     build_parser,
     map_observed_pricing,
     maybe_reject_after_unavailable,
+    maybe_reject_permanent_ineligible,
+    PERMANENT_INELIGIBLE_REASONS,
     read_local_unavailable_streak,
     record_unavailable_outcome,
     reset_unavailable_streak,
@@ -413,6 +415,70 @@ class DirectoryAdminClientTests(unittest.TestCase):
             ]
         )
         self.assertEqual(args2.command, 'admin-update-directory-status')
+
+    def test_permanent_ineligible_requires_live_evidence(self):
+        result = maybe_reject_permanent_ineligible(
+            None,
+            directory_id='dir-site-scope',
+            reason='press_release_only',
+        )
+        self.assertFalse(result['rejected'])
+        self.assertFalse(result['evidenceConfirmed'])
+        self.assertIn('evidence', result['note'])
+
+    def test_permanent_ineligible_patches_status_and_reason(self):
+        client = DirectoryAdminClient('https://shipmore.example', 'admin-secret')
+        captured = {}
+
+        def fake_urlopen(request, timeout=30):
+            captured['url'] = request.full_url
+            captured['body'] = json.loads(request.data.decode('utf-8'))
+            return FakeHTTPResponse('{"success":true}', status=200)
+
+        with patch('directory_admin_client.urlopen', side_effect=fake_urlopen):
+            result = maybe_reject_permanent_ineligible(
+                client,
+                directory_id='dir-site-scope',
+                reason='local_business_only',
+                evidence_confirmed=True,
+                experience_recorded=True,
+            )
+        self.assertTrue(result['rejected'])
+        self.assertEqual(captured['url'], 'https://shipmore.example/api/admin/directories')
+        self.assertEqual(
+            captured['body'],
+            {
+                'directoryId': 'dir-site-scope',
+                'status': 'rejected',
+                'rejectedReason': 'permanent_site_ineligible:local_business_only',
+            },
+        )
+
+    def test_permanent_ineligible_rejects_unknown_reason(self):
+        with self.assertRaises(DirectoryAdminError):
+            maybe_reject_permanent_ineligible(
+                None,
+                directory_id='dir-site-scope',
+                reason='beta_only',
+                evidence_confirmed=True,
+            )
+
+    def test_parser_exposes_permanent_ineligible_command(self):
+        parser = build_parser()
+        args = parser.parse_args(
+            [
+                'note-permanent-ineligible',
+                '--directory-id',
+                'd1',
+                '--reason',
+                PERMANENT_INELIGIBLE_REASONS[0],
+                '--evidence-confirmed',
+                '--experience-recorded',
+            ]
+        )
+        self.assertEqual(args.command, 'note-permanent-ineligible')
+        self.assertTrue(args.evidence_confirmed)
+        self.assertTrue(args.experience_recorded)
 
 
 if __name__ == '__main__':

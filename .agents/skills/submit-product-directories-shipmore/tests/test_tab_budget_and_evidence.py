@@ -465,3 +465,82 @@ def test_phase_one_and_two_docs_and_env_contracts():
     assert "final-evaluate" in ego_rt
     assert "tab-budget" in ego_rt
     assert "前端校验拦截" in checklist
+
+
+def test_rate_limited_http_429_and_daily_quota_are_not_rejected():
+    # HTTP 429 from network request classifies as rate_limited and keeps fence locked.
+    obs_net = evaluate_submission_evidence(
+        before_url="https://newname.ai/submit",
+        after_url="https://newname.ai/submit",
+        before_texts=["Submit"],
+        after_texts=["Submit"],
+        new_requests=[{"method": "POST", "url": "https://newname.ai/api/submit", "status": 429}],
+    )
+    assert obs_net.observation == "rate_limited"
+    assert obs_net.suggested_status == "form_in_progress"
+    assert obs_net.can_unlock_journal is False
+    assert any(s.kind == "rate_limited" for s in obs_net.signals)
+
+    # DOM daily free quota message classifies as rate_limited.
+    obs_dom = evaluate_submission_evidence(
+        before_url="https://newname.ai/submit",
+        after_url="https://newname.ai/submit",
+        before_texts=["Submit"],
+        after_texts=["Submit", "当日 3 个免费名额已满，请明天再试"],
+        new_requests=[],
+    )
+    assert obs_dom.observation == "rate_limited"
+    assert obs_dom.can_unlock_journal is False
+
+    validator = CompleteEvidenceValidator()
+    with pytest.raises(CompleteValidationError, match="429"):
+        validator.validate(
+            status="completed",
+            submission_status="rejected",
+            exact_result="提交被拒：当日 3 个免费名额已满（HTTP 429）",
+        )
+    with pytest.raises(CompleteValidationError, match="429"):
+        validator.validate(
+            status="completed",
+            submission_status="rejected",
+            exact_result="今日提交额度已用完",
+            submission_evidence=obs_net.to_dict(),
+        )
+    # Normal permanent rejection still passes validation.
+    validator.validate(
+        status="completed",
+        submission_status="rejected",
+        exact_result="目录审核拒绝：仅接受开源项目",
+    )
+
+
+def test_expanded_client_validation_patterns_unlock_fence():
+    for error_text in (
+        "Category is required",
+        "Please select a category",
+        "You must accept the terms",
+        "产品名称不能为空",
+        "请勾选服务条款",
+    ):
+        obs = evaluate_submission_evidence(
+            before_url="https://apprater.net/submit",
+            after_url="https://apprater.net/submit",
+            before_texts=["Submit for review"],
+            after_texts=["Submit for review", error_text],
+            new_requests=[],
+        )
+        assert obs.observation == "client_validation_blocked", error_text
+        assert obs.can_unlock_journal is True
+
+
+def test_p0_and_p1_doc_contracts():
+    worker = (SKILL_ROOT / "references" / "worker-loop.md").read_text(encoding="utf-8")
+    auth = (SKILL_ROOT / "references" / "account-authentication.md").read_text(encoding="utf-8")
+    status = (SKILL_ROOT / "references" / "status-mapping.md").read_text(encoding="utf-8")
+
+    # Backlink registration happens after account auth.
+    assert worker.index("账号认证（含环境能力短路）") < worker.index("必需 backlink/badge 的首页链接注册与验证")
+    assert "email-reader: gws|gmail-web|unavailable" in auth
+    assert "无邮箱读信能力短路规则" in auth
+    assert "一次受控免费注册尝试" in auth
+    assert "临时限流 / 当日免费配额已满" in status

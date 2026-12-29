@@ -79,9 +79,11 @@ Run Item 状态描述本次执行尝试的结果；Submission 状态描述 Produ
 | 6 次首页检查仍找不到 backlink | `blocked` | `ineligible` | exact result/error 必须是人类可读原因，且包含 `backlink verification timeout` |
 | outbound-link 已验证，且已完成安全表单准备到最终动作前；此时目录原生 Badge/Backlink 校验实际失败并明确指出普通链接不足，或表单准备完成后仍无可执行 verifier 且页面明确不可歧义地要求 Shipmore endpoint 无法完成的特定站点修改 | `completed` | `ineligible` | 例如特定 Badge 图片/HTML/script/属性或无法生成的指定锚文本；精确 listing URL 若与当前 Directory hostname 一致，应通过自定义 `linkedHref` 处理，不能据此判 `ineligible`；verifier disabled/未解锁、要求先填完整表单、reciprocal/permanent/badge/install badge 字样、示例代码或图片预览都不能单独作为依据 |
 | Product 不符合目录资格 | `completed` | `ineligible` | 记录原因 |
+| 站点永久不接收软件产品，且已确认站点级原因 | `completed` | 本次真实结果（通常 `ineligible`） | 先写 `site_experience`，再调用 `note-permanent-ineligible --evidence-confirmed` 将目录 Admin 状态设为 `rejected`；仅限 `local_business_only`、`press_release_only`、`non_product_directory`，不得用于 beta-only 或单个 Product 不合格 |
 | 目录确认已有列表且无需操作 | `completed` 或 `skipped` | `duplicate_no_action` | 只有实际确认重复时使用 |
 | 用户明确停止该任务 | `skipped` | `terminated_by_user` | 没有新 Run/action 不得继续 |
-| 目录明确拒绝提交 | `completed` | `rejected` | 保留准确拒绝原因 |
+| 目录明确拒绝提交（内容/资格被拒，非临时限流） | `completed` | `rejected` | 保留准确拒绝原因；**不得**用于 HTTP 429 或当日免费名额已满 |
+| 临时限流 / 当日免费配额已满（HTTP 429、daily quota reached） | `blocked` | `form_in_progress`（或保留当前安全状态） | **不得**标为 `rejected`；设置次日 `followUpAt` 与 `followUpNote`，并写入 `site_experience` 记录限额规则 |
 | 有意义表单操作前发生浏览器/后端故障 | `failed` | 保留当前真实状态，通常为 `not_attempted` | 必须提供 `lastError` |
 | 已填写字段但最终动作前发生故障 | `failed` | `form_in_progress` 或真实保存后的 `draft_saved` | 不得标记为 submitted |
 
@@ -140,12 +142,14 @@ exactResult      = 内容编辑器入口，属于 no-action，不填写不提交
 ```text
 unavailable
 → paid_only
-→ 必需 backlink 首页注册与验证（成功后继续）
+→ 必需 backlink/badge 只读识别与定价同步（先不挂链）
 → 其他非 Badge 不符合资格
 → 重复项或既有生命周期保护
-→ blocked_account_or_email_policy
+→ 入口和内容面分类
+→ blocked_account_or_email_policy（含环境能力预检短路）
 → blocked_missing_verified_data
 → blocked_manual_verification
+→ 必需 backlink 首页注册与验证（确认可提交后再挂链）
 → 安全表单准备
 → 延后的 Badge/Backlink 原生验证
 → 最终动作
@@ -173,6 +177,7 @@ exactResult         = backlink verification timeout：首页 6 次检查仍未�
 
 - **定价同步**：将实时 listing 路径映射为 `free` / `backlink` / `paid`。**单路径**：不需付款且不要求 badge/reciprocal/backlink → `free`；站点标 Free/$0 但仍要求 badge/互链/外链 → **`backlink`，绝不能记 `free`**。**多路径**（仅在分类正确后）优先级 **`free` > `backlink` > `paid`**（有真免费路径即 `free`；否则有 backlink/badge 代价路径即 `backlink`；仅付费才为 `paid`）。与 claim `directoryPricing` 不一致时调用 Admin `pricing` PATCH；**不改变** Run Item 的 submission status 选择，也不发明金额。真免费优先规则与“不得付款”一致：不得因同页存在付费档就把有真免费路径的目录记成 `paid`。
 - **unavailable ×3 → 目录 `rejected`**：仅针对上表站点不可达含义的 `unavailable`。计数优先使用 Shipmore 上该目录的连续 unavailable 历史；否则使用本机 `directory-unavailable` 计数。第 3 次连续时 Admin `status=rejected`。任意非 `unavailable` 的成功尝试重置计数。目录 Admin `rejected` ≠ Submission `rejected`（后者表示目录明确拒绝本次产品提交）。
+- **站点级永久排除 → 目录 `rejected`**：激进模式仅接受已验证的站点级原因 `local_business_only`、`press_release_only`、`non_product_directory`。必须先写公开 `site_experience`，再使用 `note-permanent-ineligible --evidence-confirmed`，由 Admin 同时写入 `status` 和受控 `rejectedReason`。当前 Product 不符合、beta-only、登录墙、CAPTCHA、临时配额、付费或 backlink 要求都不能触发该路径。
 - Admin 调用失败：只在 `exactResult`/`followUpNote` 写人类可读、非机密失败说明（可含 HTTP 状态码，有原始响应时用 `具体原因【…】`），仍按上表 Complete。不得对无关状态调用 Admin API。
 
 ## 跳过时保留既有生命周期

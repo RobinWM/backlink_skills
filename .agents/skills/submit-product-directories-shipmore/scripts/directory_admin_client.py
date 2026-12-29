@@ -36,6 +36,14 @@ DIRECTORY_PRICING = ('free', 'paid', 'backlink')
 # backlink is classified as backlink first, so it cannot falsely win as free.
 OBSERVED_PRICING_PRIORITY = ('free', 'backlink', 'paid')
 DIRECTORY_STATUSES = ('active', 'pending', 'rejected')
+# Reasons that prove the directory itself cannot accept software products.
+# Product-specific ineligibility and beta-only restrictions are intentionally
+# excluded because those directories may accept another product later.
+PERMANENT_INELIGIBLE_REASONS = (
+    'local_business_only',
+    'press_release_only',
+    'non_product_directory',
+)
 
 # Tokens that mean the usable listing path's price is a link/badge, not cash-free.
 _BACKLINK_COST_TOKENS = frozenset(
@@ -736,6 +744,69 @@ def maybe_reject_after_unavailable(
     }
 
 
+def maybe_reject_permanent_ineligible(
+    client: DirectoryAdminClient | None,
+    *,
+    directory_id: str,
+    reason: str,
+    evidence_confirmed: bool = False,
+    experience_recorded: bool = False,
+) -> dict[str, Any]:
+    """Reject a directory proven to be permanently outside the product scope.
+
+    This path is separate from product-level ``ineligible`` and the unavailable
+    streak rule. Callers must provide an allowlisted site-level reason and
+    explicitly confirm live evidence before any Admin mutation is attempted.
+    """
+    safe_id = sanitize_directory_id(directory_id)
+    normalized_reason = require(
+        reason,
+        'permanent ineligible reason is required',
+    ).strip().lower()
+    if normalized_reason not in PERMANENT_INELIGIBLE_REASONS:
+        raise DirectoryAdminError(
+            'reason must be one of ' + ', '.join(PERMANENT_INELIGIBLE_REASONS)
+        )
+    if not evidence_confirmed or not experience_recorded:
+        return {
+            'directoryId': safe_id,
+            'reason': normalized_reason,
+            'rejected': False,
+            'ok': False,
+            'evidenceConfirmed': False,
+            'note': (
+                'Permanent directory rejection skipped: live site-level evidence '
+                'and a recorded public site experience are both required'
+            ),
+        }
+    if client is None:
+        return {
+            'directoryId': safe_id,
+            'reason': normalized_reason,
+            'rejected': False,
+            'ok': False,
+            'evidenceConfirmed': True,
+            'statusCode': None,
+            'note': admin_sync_note('status', ok=False, status_code=None),
+        }
+
+    result = client.update_directory(
+        safe_id,
+        status='rejected',
+        rejected_reason=f'permanent_site_ineligible:{normalized_reason}',
+    )
+    return {
+        'directoryId': safe_id,
+        'reason': normalized_reason,
+        'rejected': bool(result.get('ok')),
+        'ok': bool(result.get('ok')),
+        'evidenceConfirmed': True,
+        'statusCode': result.get('statusCode'),
+        'note': result.get('note'),
+        'response': result,
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(
@@ -846,6 +917,28 @@ def build_parser() -> argparse.ArgumentParser:
         help='Only update local/Shipmore streak state; do not call Admin API',
     )
 
+    permanent = subparsers.add_parser(
+        'note-permanent-ineligible',
+        parents=[common],
+        help='Reject a directory proven to be permanently outside the product scope',
+    )
+    permanent.add_argument('--directory-id', required=True)
+    permanent.add_argument(
+        '--reason',
+        required=True,
+        choices=PERMANENT_INELIGIBLE_REASONS,
+    )
+    permanent.add_argument(
+        '--evidence-confirmed',
+        action='store_true',
+        help='Required acknowledgement that live site-level evidence was observed',
+    )
+    permanent.add_argument(
+        '--experience-recorded',
+        action='store_true',
+        help='Required acknowledgement that site_experience was recorded first',
+    )
+
     reset = subparsers.add_parser(
         'note-reachable-attempt',
         parents=[common],
@@ -953,6 +1046,30 @@ def main() -> int:
                     directory_id=args.directory_id,
                     shipmore_consecutive_count=args.shipmore_consecutive_count,
                 )
+        elif args.command == 'note-permanent-ineligible':
+            api_key = resolve_admin_api_key(getattr(args, 'api_key', None))
+            client = None
+            if (
+                args.evidence_confirmed
+                and args.experience_recorded
+                and api_key
+                and args.base_url
+            ):
+                try:
+                    client = DirectoryAdminClient(
+                        base_url=require(args.base_url, 'Missing Shipmore base URL.'),
+                        api_key=api_key,
+                        timeout=args.timeout,
+                    )
+                except DirectoryAdminError:
+                    client = None
+            result = maybe_reject_permanent_ineligible(
+                client,
+                directory_id=args.directory_id,
+                reason=args.reason,
+                evidence_confirmed=args.evidence_confirmed,
+                experience_recorded=args.experience_recorded,
+            )
         elif args.command == 'note-reachable-attempt':
             result = reset_unavailable_streak(args.directory_id)
         else:
@@ -965,6 +1082,7 @@ def main() -> int:
             'sync-observed-pricing',
             'sync-observed-submit-url',
             'note-unavailable',
+            'note-permanent-ineligible',
             'note-reachable-attempt',
         }
         if (

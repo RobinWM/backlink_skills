@@ -30,7 +30,8 @@ while true:
     continue
 
   start LeaseKeeper(runItemId)
-  browser preflight + legitimacy/authorization checks
+  browser preflight + legitimacy/authorization checks (read-only backlink detection + pricing sync)
+  auth-preflight (capability check) + account login/signup + duplicate check + verified data check
   if mandatory backlink/badge:
     register outbound link; poll and verify Product homepage
     if verification fails: complete truthfully; do not submit
@@ -94,24 +95,56 @@ while true:
 
 1. **路由/站点不可用**：官方提交路由消失、关闭、硬维护、DNS/SSL 失效或不可达时，分类为 `unavailable`（含义见 [status-mapping.md](status-mapping.md)；不含 CAPTCHA、登录墙、内容类型不符）。分类后、Complete 前执行下方 **Directory Admin：连续 unavailable** 副作用。
 2. **仅付费**：路由要求未获授权的付款时，分类为 `paid_only` 并停止。分类前或完成该项时，把实时观察映射为 `directoryPricing` 枚举（**先按路径正确分类**，再按多路径优先级 **`free` > `backlink` > `paid`**）并与 claim 快照比对；不一致则执行下方 **Directory Admin：定价同步**。真免费路径（无付款且不要求 badge/reciprocal/backlink）存在时不得因同页付费档记成 `paid`；站点标 Free/$0 但仍要求 badge/互链/外链的路径必须先记为 `backlink`，不得记成 `free`。不得付款、不得发明美元金额。
-3. **必需 backlink/badge 的首页链接阶段**：页面出现 backlink、reciprocal link/backlink、permanent backlink、badge required 或同义措辞时，不得仅凭这些文字分类为 `ineligible`。先执行下方 Shipmore outbound-link 注册和 Product 首页验证。对于纯 backlink/reciprocal/permanent backlink，首页验证成功后条件已满足，直接继续原始任务；不要再寻找 Badge 安装入口。对于 badge 场景，首页验证成功只表示“基础链接已就绪”，目录原生 Badge/Backlink 校验允许延后到表单已经填写到可验证阶段。
+3. **必需 backlink/badge 的只读识别与定价同步（先不挂链）**：页面出现 backlink、reciprocal link/backlink、permanent backlink、badge required 或同义措辞时，不得仅凭这些文字分类为 `ineligible`。此阶段**只做标记与定价同步**（`free → backlink`），**不要立即调用 `POST /api/outbound-links`**，避免后续卡在无 OAuth 会话、无邮箱读信能力、站内重复或资料缺失时白白污染 Product 首页外链并浪费轮询时间。真正的 outbound-link 注册与首页验证统一在第 9 步（账号认证与必填资料确认通过后、安全表单准备前）执行。
 4. **其他不符合资格（不含 Badge 技术能力判断）**：此阶段只处理与 Badge 无关、已经有决定性证据的真实资格不符或无关商业/社区动作。**不得在预检阶段仅因为 Badge verifier 尚未出现、按钮 disabled、要求先填完整表单、页面展示固定 SVG/Badge 示例或说明需要 permanent/dofollow badge，就提前输出 `ineligible`。** Badge 技术能力判断必须延后到第 10 步的表单准备和第 11 步的原生验证阶段。
 5. **重复项/既有生命周期保护**：正常模式检查既有 Shipmore 状态和明确的现有列表，绝不盲目重投 `submitted`、`submission_outcome_unknown`、`awaiting_approval`、`awaiting_email_verification` 或 `published`。当 `debugHistoryIgnored=true` 时，不使用被屏蔽的 Shipmore 生命周期做业务判断，但仍必须从当前站点实时检查是否已经存在列表/提交；final-action journal 仍可阻止重复最终动作。
 6. **入口和内容面分类**：按照 [entry-and-content-routing.md](entry-and-content-routing.md) 从首页、导航、页脚、站内搜索和真实控件确认当前入口；在填写字段前完成站内重复查询，并核对候选实际出站 URL。目录表单、产品资料页、claim listing、博客站发文入口（`blog_post`）、内容编辑器和官方 Contact 邮件必须分别分类。已确认的博客站文章/博客发布入口（Brennan 2026-12-25）继续执行：写一篇并发布，结果按观察映射为既有 `published` / `awaiting_approval` / `submitted` 等状态，不得发明新状态，也不得判 `long_post_no_action`。`short note — no action`、非博客站的 `long post — no action`、论坛/讨论，以及 `unknown — no action` 立即停止该站的内容动作；仅这些仍属 no-action 的内容编辑器站点使用 `ineligible`。目录长 Description/Introduction 仍是 `directory_listing`。
-7. **账号认证**：`Login Required`、登录墙或登录重定向只表示进入认证阶段，不是立即阻塞。先完成 `account-authentication.md` 的 `auth-preflight`，检查当前 provider 的实时登录状态和页面提供的认证方式，再按顺序尝试已授权现有会话、Google OAuth、GitHub OAuth、原生邮箱验证码/magic link（Google 托管邮箱优先使用已授权 `gws`，不可用时使用与 `productContactEmail` 匹配的 Gmail 会话），之后才使用运行时密码。每个适用路径最多一次；只有所有路径都记录为不可用或失败，或站点要求超出授权范围的手机/KYC/付费/人工批准，才使用 `blocked_account_or_email_policy`。认证成功后必须继续原始提交；不得通过中途换 provider 绕过认证/挑战。
-8. **必需的已验证 Product 资料**：路由仍符合资格时，将表单必填项与明确的 Shipmore Product 字段比较。独立身份、联系方式、所有权、价格或法律事实缺失时使用 `blocked_missing_verified_data`。描述、Introduction、标签和目录类别等可由 `productDescription`/`productMarkdown` 真实改写或按语义映射的字段，不得仅因专用字段为空而阻塞；分类、标签、展示偏好、来源等普通选择项缺资料时，只要不会触发验证、影响资格或产生费用，直接选择默认项、通用项或合理可用项继续，不得因此阻塞；如果长文本字段要求的长度超过现有真实材料能支持的范围，再按缺失资料处理。
-9. **验证挑战**：暴露 CAPTCHA、Turnstile、邮箱挑战等原生验证。若服务端已开启异步延后（三期队列），可先完成安全可逆的表单预填，再调用 `shipmore_queue_client.py defer --run-item-id <id> --reason manual_verification --phase closing --submission-status blocked_manual_verification` 转入批尾集中收尾（由 `shipmore_worker.py` 在 `visual_closing_lock.py` 保护下逐站交接）；未启用或达到延后上限时使用 `blocked_manual_verification` 完成该项。
+7. **账号认证（含环境能力短路）**：`Login Required`、登录墙或登录重定向只表示进入认证阶段，不是立即阻塞。先完成 `account-authentication.md` 的 `auth-preflight`，记录当前 Worker 的环境能力（`google-oauth`、`github-oauth`、`email-reader`、`runtime-password`）与页面提供的认证方式。若站点仅支持邮箱验证码/magic link 或注册后必须点击邮箱验证链接，而 `email-reader=unavailable`，**立即短路回写 `blocked_account_or_email_policy`，不得先注册留下未验证的废号**。否则按顺序尝试已授权现有会话、Google OAuth、GitHub OAuth、原生邮箱验证码/magic link，之后才使用运行时密码；若密码登录返回通用凭据错误（如 `Invalid login credentials`）且页面提供免费 Sign Up 且满足验证能力，允许执行一次受控注册探路（提示邮箱已存在即止）。认证成功后必须继续原始提交；不得通过中途换 provider 绕过认证/挑战。
+8. **必需的已验证 Product 资料与验证挑战**：路由仍符合资格且账号认证通过后，将表单必填项与明确的 Shipmore Product 字段比较。独立身份、联系方式、所有权、价格或法律事实缺失时使用 `blocked_missing_verified_data`。描述、Introduction、标签和目录类别等可由 `productDescription`/`productMarkdown` 真实改写或按语义映射的字段，不得仅因专用字段为空而阻塞；分类、标签、展示偏好、来源等普通选择项缺资料时，只要不会触发验证、影响资格或产生费用，直接选择默认项、通用项或合理可用项继续，不得因此阻塞；如果长文本字段要求的长度超过现有真实材料能支持的范围，再按缺失资料处理。同时暴露 CAPTCHA、Turnstile、邮箱挑战等原生验证：若服务端已开启异步延后（三期队列），可先完成安全可逆的表单预填，再调用 `shipmore_queue_client.py defer --run-item-id <id> --reason manual_verification --phase closing --submission-status blocked_manual_verification` 转入批尾集中收尾（由 `shipmore_worker.py` 在 `visual_closing_lock.py` 保护下逐站交接）；未启用或达到延后上限时使用 `blocked_manual_verification` 完成该项。
+9. **必需 backlink/badge 的首页链接注册与验证（确认可提交后执行）**：仅当第 3 步（或认证进入表单后）确认目录确实要求 backlink/badge，且前置资格、去重、账号认证和必填资料均已就绪时，再执行下方 Shipmore outbound-link 注册与 Product 首页验证。对于纯 backlink/reciprocal/permanent backlink，首页验证成功后条件已满足，直接继续表单填写；不要再寻找 Badge 安装入口。对于 badge 场景，首页验证成功只表示“基础链接已就绪”，目录原生 Badge/Backlink 校验允许延后到第 10–11 步。
 10. **安全表单准备**：填写所有能够由已验证 Shipmore Product 数据支持的普通字段、选择合法分类（普通非敏感选择项按需直接选定）、勾选普通 Terms/Privacy 同意框（合并框与独立框同等处理，不勾选可选营销/付费项）、上传已授权素材，并推进到最终 Submit/Publish/Claim 之前的最后可逆阶段。此阶段允许为了**解锁目录原生 Badge/Backlink verifier**而填写表单；不得把“verifier 需要先完整填表”当作停止理由。不要执行最终 Submit/Publish/Claim。
-11. **延后的 Badge/Backlink 原生验证**：如果第 3 步识别到 badge 场景，重新读取当前页面。若出现 `Verify Badge` / `Check Backlink` / `Verify` / `Continue` 或语义等价控件，在 lease 有效且 mutation guard 通过后实际执行一次，并读取实时结果。若按钮此前 disabled，表单准备后必须重新检查。只有此时原生校验明确失败并指出当前普通 outbound-link 无法满足的特定图片 Badge、HTML/script/属性或无法由当前 endpoint 表达的指定锚文本，或表单已完整准备但页面始终没有可执行 verifier 且技术要求明确不可歧义，才允许分类为 `ineligible`。验证成功则继续最终动作。
-12. **最终动作与证据校验**：只有所有前置条件（包括任何 pending Badge 验证）已经解决后，才进入 Submit/Publish/Claim。点击前保留基线并在点击后采集瞬时回执与新增业务请求（`agent_browser_adapter.py final-click` 默认自动执行，`ego-browser` 在 `final-dispatched` 后调用 `browser_action_guard.py final-evaluate`；配置 API 凭据时默认同步调用服务端 `prepare_final_action` 跨机防重，可设 `SHIPMORE_SERVER_FINAL_ACTION_FENCE=0` 关闭）：仅当确认属于前端校验拦截且业务请求为 0、URL 未变时，允许释放 fence 修表后再试（总交互上限 4 次）；否则一律按实际回执分类，无法证实接受时记 `submission_outcome_unknown`。`shipmore_queue_client.py complete` 发送前会校验状态与本机 journal / 观测证据 / 渠道 / 内容面 / 隐私规则是否一致。若本次实测确认了可跨产品复用的公开目录经验（如免费档入口/图片规格），可在 Complete 前后调用 `site_experience_client.py record` 非阻断写回。
+11. **延后的 Badge/Backlink 原生验证**：如果前面识别到 badge 场景，重新读取当前页面。若出现 `Verify Badge` / `Check Backlink` / `Verify` / `Continue` 或语义等价控件，在 lease 有效且 mutation guard 通过后实际执行一次，并读取实时结果。若按钮此前 disabled，表单准备后必须重新检查。只有此时原生校验明确失败并指出当前普通 outbound-link 无法满足的特定图片 Badge、HTML/script/属性或无法由当前 endpoint 表达的指定锚文本，或表单已完整准备但页面始终没有可执行 verifier 且技术要求明确不可歧义，才允许分类为 `ineligible`。验证成功则继续最终动作。
+12. **最终动作与证据校验**：只有所有前置条件（包括任何 pending Badge 验证）已经解决后，才进入 Submit/Publish/Claim。点击前确认网络监听覆盖 `document` POST（传统整页表单提交）与 `xhr/fetch`，保留基线并在点击后采集瞬时回执与新增业务请求（`agent_browser_adapter.py final-click` 默认自动执行，`ego-browser` / `default` 在 `final-dispatched` 后调用 `browser_action_guard.py final-evaluate`；配置 API 凭据时默认同步调用服务端 `prepare_final_action` 跨机防重，可设 `SHIPMORE_SERVER_FINAL_ACTION_FENCE=0` 关闭）：
+   - **前端校验拦截**：出现 `0 business requests + URL 未变` 时，主动检查 `:invalid`、`aria-invalid="true"`、表单周边报错文本及按钮遮挡/隐形验证；确认属于前端校验拦截且监听完整时，允许释放 fence 修表后再试（总交互上限 4 次）。
+   - **临时限流 / 每日配额满（HTTP 429）**：如返回 HTTP 429 或明确提示当日免费名额已满，**不得标为 `rejected`**，应保留 `blocked` + `form_in_progress`（或当前安全状态）+ 次日 `followUpAt` / `followUpNote`，并调用 `site_experience_client.py record` 记录配额规则。
+   - **回执不明兜底**：无正向/负向回执时，若目录有公开最新列表或站内搜索，做一次只读公开页核验；仍无法证实接受时记 `submission_outcome_unknown`，绝不再次点击 Submit。
+   - `shipmore_queue_client.py complete` 发送前会校验状态与本机 journal / 观测证据 / 渠道 / 内容面 / 隐私规则是否一致。若本次实测确认了可跨产品复用的公开目录经验（如免费档入口/图片规格/每日免费名额），可在 Complete 前后调用 `site_experience_client.py record` 非阻断写回。
 
 最终 Submit、Publish 或 Claim 前，必须按 [../EXEC-CHECKLIST.md](../EXEC-CHECKLIST.md) 完成 `before_final_action` 检查。任一项目失败都不得执行最终动作。动作完成并分类结果后，再执行 `after_result_classification` 检查；检查失败时不得把结果标记为成功。
 
-例如，目录同时要求联系邮箱和 reciprocal badge 时，先注册并验证 Product 首页 backlink；如果目录自己的 Badge verifier 需要完整表单才解锁，则继续完成安全表单准备，等 verifier 可用后再验证。只有 Product 首页 backlink 本身验证超时才停止并记录 `backlink verification timeout`；不要因为目录 verifier 尚未解锁而提前结束。
+例如，目录同时要求联系邮箱、登录和 reciprocal badge 时，预检阶段只记录 backlink 要求并同步定价；等登录认证和必填资料确认通过后，再注册并验证 Product 首页 backlink。如果目录自己的 Badge verifier 需要完整表单才解锁，则继续完成安全表单准备，等 verifier 可用后再验证。只有 Product 首页 backlink 本身验证超时才停止并记录 `backlink verification timeout`；不要因为目录 verifier 尚未解锁而提前结束。
 
 ## Directory Admin 副作用（Complete 前）
 
 Admin API 可选：优先复用 Queue 的个人 `SHIPMORE_API_KEY` + `x-api-key`（服务端 admin-role 校验；共享 `DIRECTORY_ADMIN_API_TOKEN` 已废弃）。只在下列两种分类后调用；其他 submission status 不得调用。同步失败只写非机密 note（最多含 HTTP 状态码），**仍照常 Complete**。绝不要打印 API key。
+
+### 站点级永久排除（激进模式）
+
+当实时页面明确证明**站点本身**永久不接收软件产品时，先写入公开站点经验，再自动把目录状态设为 `rejected`。只允许使用以下三种已验证的站点级原因：
+
+- `local_business_only`：只接受实体本地商家；
+- `press_release_only`：只接受新闻稿发布；
+- `non_product_directory`：站点不是产品/工具收录目录。
+
+以下情况不得触发站点下架：当前 Product 不符合资格、仅限 beta 招募、仅限某个地区的软件、需要登录/邮箱/CAPTCHA、临时配额满、仅付费或 badge/backlink 要求。它们分别保留本次 `ineligible`/`blocked`/`paid_only` 结果，或只写 `site_experience`。
+
+必须同时满足三个条件才调用 Admin：
+
+1. 页面或公开规则明确表述站点级范围，且该结论与当前 Product 无关；
+2. 已记录一条不含 URL、邮箱或凭据的 `entry` 经验；
+3. 调用时显式传入 `--evidence-confirmed` 和白名单原因。
+
+```bash
+python3 scripts/site_experience_client.py record \
+  --directory-id <directoryId> --run-item-id <runItemId> --kind entry \
+  --note "仅接受美国本地实体商家，不收软件产品"
+
+python3 scripts/directory_admin_client.py note-permanent-ineligible \
+  --directory-id <directoryId> --reason local_business_only \
+  --evidence-confirmed --experience-recorded
+```
+
+该命令调用 `PATCH /api/admin/directories`，同时写入 `status=rejected` 和受控的 `rejectedReason`。调用失败只写非机密 note，Run Item 仍按本次真实观察结果 Complete。后续 claim 返回 `directoryExperiences` 后，Worker 应在打开浏览器前先应用这些站点级限制。
 
 ### 定价观察 → 枚举
 
@@ -218,6 +251,12 @@ python3 scripts/directory_admin_client.py note-reachable-attempt --directory-id 
 | 创始人/你的 GitHub 资料 | `productFounderGithubUrl` |
 | Logo | `productLogo` |
 | 主图 | `productOgImage` |
+
+当目录同时要求 `First Name` 和 `Last Name` 时，使用已验证的 `productFounderName` 拆分，不得猜测或补造姓名。首个空白分隔片段填 `First Name`，其余片段原样合并填 `Last Name`。只有单段姓名或空值时，才使用 `blocked_missing_verified_data`，并提示先在 Shipmore Submission Profile 补全创始人全名。可用脚本契约校验：
+
+```bash
+python3 -c "from scripts.submission_profile import founder_name_fields; print(founder_name_fields('Brennan Lee Wong'))"
+```
 
 字段语义解释由 Codex 完成：先读取最新 snapshot，结合 label、role、placeholder、相邻帮助文本和页面上下文，把页面字段映射到上表的 Shipmore 字段。agent-browser 只负责暴露页面结构并执行 Codex 指定的动作。所有标准文本/select/check/upload 写操作优先调用 adapter 的 safe 方法；页面状态变化、导航、iframe 变化或 tab 切换后必须重新 snapshot。
 
