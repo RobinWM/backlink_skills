@@ -144,7 +144,7 @@ python3 scripts/directory_admin_client.py note-permanent-ineligible \
   --evidence-confirmed --experience-recorded
 ```
 
-该命令调用 `PATCH /api/admin/directories`，同时写入 `status=rejected` 和受控的 `rejectedReason`。调用失败只写非机密 note，Run Item 仍按本次真实观察结果 Complete。后续 claim 返回 `directoryExperiences` 后，Worker 应在打开浏览器前先应用这些站点级限制。
+该命令调用 `PATCH /api/admin/directories`，同时写入 `status=rejected` 和受控的 `rejectedReason`；未显式提供 `remark` 时，客户端会把同一 `rejectedReason` 同步到 Admin「备注」列（`remark`），避免列表空白。调用失败只写非机密 note，Run Item 仍按本次真实观察结果 Complete。后续 claim 返回 `directoryExperiences` 后，Worker 应在打开浏览器前先应用这些站点级限制。
 
 ### 定价观察 → 枚举
 

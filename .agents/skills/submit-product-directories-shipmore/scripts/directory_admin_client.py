@@ -254,6 +254,7 @@ def admin_sync_note(kind: str, *, ok: bool, status_code: int | None = None) -> s
         'pricing': '定价',
         'status': '状态',
         'submit_url': '提交入口',
+        'remark': '备注',
     }.get(kind, kind)
     if ok:
         return f'Admin {subject}同步成功'
@@ -510,6 +511,7 @@ class DirectoryAdminClient:
         pricing: str | None = None,
         status: str | None = None,
         rejected_reason: str | None = None,
+        remark: str | None = None,
         dofollow: bool | None = None,
         submit_url: str | None = None,
     ) -> dict[str, Any]:
@@ -536,18 +538,35 @@ class DirectoryAdminClient:
         if submit_url is not None:
             normalized_submit_url, _ = _normalize_http_url_for_compare(submit_url)
             payload['submitUrl'] = normalized_submit_url
+        # Explicit non-empty remark wins; otherwise when rejecting, mirror
+        # rejectedReason into Admin UI 备注 so the column is not left blank.
+        if remark is not None and remark.strip():
+            payload['remark'] = remark.strip()
+        elif (
+            payload.get('status') == 'rejected'
+            and isinstance(payload.get('rejectedReason'), str)
+            and payload['rejectedReason'].strip()
+        ):
+            payload['remark'] = payload['rejectedReason']
         if set(payload.keys()) == {'directoryId'}:
             raise DirectoryAdminError(
                 'update_directory requires at least one of pricing, status, '
-                'rejectedReason, dofollow, or submitUrl'
+                'rejectedReason, remark, dofollow, or submitUrl'
             )
         result = self._request('PATCH', self.directories_url, payload)
         result['endpoint'] = 'directories'
         result['directoryId'] = safe_id
-        if 'pricing' in payload and 'status' not in payload and 'submitUrl' not in payload:
+        if (
+            'pricing' in payload
+            and 'status' not in payload
+            and 'submitUrl' not in payload
+            and 'remark' not in payload
+        ):
             note_kind = 'pricing'
         elif 'submitUrl' in payload and len(payload) == 2:
             note_kind = 'submit_url'
+        elif set(payload.keys()) == {'directoryId', 'remark'}:
+            note_kind = 'remark'
         else:
             note_kind = 'directory'
         result['note'] = admin_sync_note(
@@ -845,6 +864,13 @@ def build_parser() -> argparse.ArgumentParser:
     update.add_argument('--status', choices=DIRECTORY_STATUSES)
     update.add_argument('--rejected-reason')
     update.add_argument(
+        '--remark',
+        help=(
+            'Admin UI 备注 (remark). When rejecting without an explicit remark, '
+            'rejectedReason is copied into remark automatically'
+        ),
+    )
+    update.add_argument(
         '--dofollow',
         choices=['true', 'false'],
         help='Optional dofollow flag',
@@ -980,6 +1006,7 @@ def main() -> int:
                 pricing=args.pricing,
                 status=args.status,
                 rejected_reason=args.rejected_reason,
+                remark=args.remark,
                 dofollow=dofollow,
                 submit_url=args.submit_url,
             )

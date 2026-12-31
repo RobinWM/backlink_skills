@@ -264,6 +264,10 @@ python3 scripts/directory_admin_client.py note-reachable-attempt \
 # 底层 Admin PATCH（一般由上述 helper 调用）
 python3 scripts/directory_admin_client.py admin-update-directory \
   --directory-id <directoryId> --pricing <free|paid|backlink>
+# 单独更新 Admin「备注」列（remark）；也可与 status/rejected-reason 同传
+# status=rejected 且未显式传非空 --remark 时，会把 rejectedReason 自动写入 remark
+python3 scripts/directory_admin_client.py admin-update-directory \
+  --directory-id <directoryId> --remark '<备注文本>'
 python3 scripts/directory_admin_client.py admin-update-directory-status \
   --directory-id <directoryId> --status rejected
 ```
@@ -306,7 +310,7 @@ python3 scripts/directory_admin_client.py admin-update-directory-status \
 - `scripts/shipmore_worker.py`：真正长驻的 managed Queue/lease runtime。
 - `scripts/shipmore_worker_pool.py`：跨 Windows/Linux 的 wait-any 并发进程 supervisor。
 - `scripts/shipmore_queue_client.py`：Queue/outbound-link API 客户端；Complete 明确成功后登记 terminal session cleanup。
-- `scripts/directory_admin_client.py`：Directory Admin API 客户端（定价纠正、连续 unavailable ×3 → `rejected`）；优先 `SHIPMORE_API_KEY` + `x-api-key`，失败不阻断 Complete。
+- `scripts/directory_admin_client.py`：Directory Admin API 客户端（定价纠正、备注/`remark`、连续 unavailable ×3 → `rejected`；拒绝时可将 `rejectedReason` 同步到 Admin 备注列）；优先 `SHIPMORE_API_KEY` + `x-api-key`，失败不阻断 Complete。
 - `scripts/runtime_cleanup.py`：只清理本机已确认 terminal 的 agent-browser restore state。
 - `scripts/diagnostic_sanitizer.py`：在 Console/Network/Snapshot diagnostics 离开 adapter 前做结构化脱敏。
 - `scripts/submission_evidence.py`：点击前基线对比、业务请求过滤、瞬时/原生回执分类与 Complete 前证据一致性校验。
