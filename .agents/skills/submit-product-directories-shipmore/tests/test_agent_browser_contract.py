@@ -67,7 +67,7 @@ def test_production_runtime_files_exist():
     assert (SKILL_ROOT / "scripts" / "agent_browser_adapter.py").is_file()
     assert (SKILL_ROOT / "scripts" / "shipmore_worker_pool.py").is_file()
     assert (SKILL_ROOT / "references" / "parallel-execution.md").is_file()
-    assert (SKILL_ROOT / "runtime" / "agent-browser.version").read_text(encoding="utf-8").strip() == "0.38.1"
+    assert (SKILL_ROOT / "runtime" / "agent-browser.version").read_text(encoding="utf-8").strip() == "0.45.1"
     assert (SKILL_ROOT / "scripts" / "runtime_cleanup.py").is_file()
     assert (SKILL_ROOT / "scripts" / "diagnostic_sanitizer.py").is_file()
     assert (SKILL_ROOT / "scripts" / "browser_action_guard.py").is_file()
