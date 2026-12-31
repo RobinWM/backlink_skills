@@ -289,13 +289,25 @@ Content-Type: application/json
 }
 ```
 
-`pricing` 仅允许 `free` | `paid` | `backlink`。存在 `backlinkDirsItemId` 时服务端会同步 BLDirs。也可携带 `status`、`rejectedReason`、`dofollow` 等字段；本 Skill 默认定价只用 `pricing`，拒绝目录优先用下方 status-only 端点。
+`pricing` 仅允许 `free` | `paid` | `backlink`。存在 `backlinkDirsItemId` 时服务端会同步 BLDirs。也可携带 `status`、`rejectedReason`、`remark`、`dofollow` 等字段；`remark` 对应 Admin「反向链接」列表的「备注」列。本 Skill 默认定价只用 `pricing`，拒绝目录优先用下方 status-only 端点。
+
+当 `status` 为 `rejected` 且携带非空 `rejectedReason`、又未显式提供非空 `remark` 时，客户端会把 `rejectedReason` 同步写入 `remark`，避免 Admin 备注列空白；若同时传了显式 `--remark` / `remark`，则保留显式值、不覆盖。非 `rejected` 状态（或未设 `status`）即使有 `rejectedReason` 也不会自动镜像到 `remark`。允许单独只更新 `remark`。
 
 CLI：
 
 ```bash
 python3 scripts/directory_admin_client.py admin-update-directory \
   --directory-id <directoryId> --pricing paid
+
+# 单独更新 Admin 备注列
+python3 scripts/directory_admin_client.py admin-update-directory \
+  --directory-id <directoryId> --remark '人工备注'
+
+# 拒绝时未传 --remark：rejectedReason 会自动写入 remark
+python3 scripts/directory_admin_client.py admin-update-directory \
+  --directory-id <directoryId> \
+  --status rejected \
+  --rejected-reason 'permanent_site_ineligible:press_release_only'
 
 python3 scripts/directory_admin_client.py sync-observed-pricing \
   --directory-id <directoryId> \

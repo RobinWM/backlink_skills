@@ -177,7 +177,7 @@ exactResult         = backlink verification timeout：首页 6 次检查仍未�
 
 - **定价同步**：将实时 listing 路径映射为 `free` / `backlink` / `paid`。**单路径**：不需付款且不要求 badge/reciprocal/backlink → `free`；站点标 Free/$0 但仍要求 badge/互链/外链 → **`backlink`，绝不能记 `free`**。**多路径**（仅在分类正确后）优先级 **`free` > `backlink` > `paid`**（有真免费路径即 `free`；否则有 backlink/badge 代价路径即 `backlink`；仅付费才为 `paid`）。与 claim `directoryPricing` 不一致时调用 Admin `pricing` PATCH；**不改变** Run Item 的 submission status 选择，也不发明金额。真免费优先规则与“不得付款”一致：不得因同页存在付费档就把有真免费路径的目录记成 `paid`。
 - **unavailable ×3 → 目录 `rejected`**：仅针对上表站点不可达含义的 `unavailable`。计数优先使用 Shipmore 上该目录的连续 unavailable 历史；否则使用本机 `directory-unavailable` 计数。第 3 次连续时 Admin `status=rejected`。任意非 `unavailable` 的成功尝试重置计数。目录 Admin `rejected` ≠ Submission `rejected`（后者表示目录明确拒绝本次产品提交）。
-- **站点级永久排除 → 目录 `rejected`**：激进模式仅接受已验证的站点级原因 `local_business_only`、`press_release_only`、`non_product_directory`。必须先写公开 `site_experience`，再使用 `note-permanent-ineligible --evidence-confirmed`，由 Admin 同时写入 `status` 和受控 `rejectedReason`。当前 Product 不符合、beta-only、登录墙、CAPTCHA、临时配额、付费或 backlink 要求都不能触发该路径。
+- **站点级永久排除 → 目录 `rejected`**：激进模式仅接受已验证的站点级原因 `local_business_only`、`press_release_only`、`non_product_directory`。必须先写公开 `site_experience`，再使用 `note-permanent-ineligible --evidence-confirmed`，由 Admin 同时写入 `status` 和受控 `rejectedReason`（未显式传 `remark` 时同步到 Admin 备注列）。当前 Product 不符合、beta-only、登录墙、CAPTCHA、临时配额、付费或 backlink 要求都不能触发该路径。
 - Admin 调用失败：只在 `exactResult`/`followUpNote` 写人类可读、非机密失败说明（可含 HTTP 状态码，有原始响应时用 `具体原因【…】`），仍按上表 Complete。不得对无关状态调用 Admin API。
 
 ## 跳过时保留既有生命周期

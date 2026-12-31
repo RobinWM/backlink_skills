@@ -191,6 +191,11 @@ class DirectoryAdminClientTests(unittest.TestCase):
         missing = admin_sync_note('pricing', ok=False, status_code=None)
         self.assertEqual(missing, 'Admin 定价同步失败【缺少 API key 或网络错误】')
         self.assertEqual(admin_sync_note('status', ok=True), 'Admin 状态同步成功')
+        self.assertEqual(admin_sync_note('remark', ok=True), 'Admin 备注同步成功')
+        self.assertEqual(
+            admin_sync_note('remark', ok=False, status_code=500),
+            'Admin 备注同步失败【HTTP 500】',
+        )
 
     def test_update_directory_pricing_patch(self):
         client = DirectoryAdminClient('https://shipmore.example', 'admin-secret')
@@ -243,6 +248,162 @@ class DirectoryAdminClientTests(unittest.TestCase):
             {'directoryId': 'dir-2', 'status': 'rejected'},
         )
         self.assertEqual(result['note'], 'Admin 状态同步成功')
+
+    def test_update_directory_remark_only(self):
+        client = DirectoryAdminClient('https://shipmore.example', 'admin-secret')
+        captured = {}
+
+        def fake_urlopen(request, timeout=30):
+            captured['url'] = request.full_url
+            captured['method'] = request.get_method()
+            captured['body'] = json.loads(request.data.decode('utf-8'))
+            return FakeHTTPResponse('{"success":true}', status=200)
+
+        with patch('directory_admin_client.urlopen', side_effect=fake_urlopen):
+            result = client.update_directory('dir-remark', remark='  人工备注  ')
+
+        self.assertTrue(result['ok'])
+        self.assertEqual(captured['method'], 'PATCH')
+        self.assertEqual(
+            captured['url'],
+            'https://shipmore.example/api/admin/directories',
+        )
+        self.assertEqual(
+            captured['body'],
+            {'directoryId': 'dir-remark', 'remark': '人工备注'},
+        )
+        self.assertEqual(result['note'], 'Admin 备注同步成功')
+
+    def test_update_directory_rejected_mirrors_reason_into_remark(self):
+        client = DirectoryAdminClient('https://shipmore.example', 'admin-secret')
+        captured = {}
+
+        def fake_urlopen(request, timeout=30):
+            captured['body'] = json.loads(request.data.decode('utf-8'))
+            return FakeHTTPResponse('{"success":true}', status=200)
+
+        with patch('directory_admin_client.urlopen', side_effect=fake_urlopen):
+            result = client.update_directory(
+                'dir-reject',
+                status='rejected',
+                rejected_reason='permanent_site_ineligible:press_release_only',
+            )
+
+        self.assertTrue(result['ok'])
+        self.assertEqual(
+            captured['body'],
+            {
+                'directoryId': 'dir-reject',
+                'status': 'rejected',
+                'rejectedReason': 'permanent_site_ineligible:press_release_only',
+                'remark': 'permanent_site_ineligible:press_release_only',
+            },
+        )
+
+    def test_update_directory_rejected_keeps_explicit_remark(self):
+        client = DirectoryAdminClient('https://shipmore.example', 'admin-secret')
+        captured = {}
+
+        def fake_urlopen(request, timeout=30):
+            captured['body'] = json.loads(request.data.decode('utf-8'))
+            return FakeHTTPResponse('{"success":true}', status=200)
+
+        with patch('directory_admin_client.urlopen', side_effect=fake_urlopen):
+            result = client.update_directory(
+                'dir-reject-explicit',
+                status='rejected',
+                rejected_reason='permanent_site_ineligible:local_business_only',
+                remark='自定义备注，勿覆盖',
+            )
+
+        self.assertTrue(result['ok'])
+        self.assertEqual(
+            captured['body'],
+            {
+                'directoryId': 'dir-reject-explicit',
+                'status': 'rejected',
+                'rejectedReason': 'permanent_site_ineligible:local_business_only',
+                'remark': '自定义备注，勿覆盖',
+            },
+        )
+
+    def test_update_directory_rejected_whitespace_remark_still_mirrors(self):
+        client = DirectoryAdminClient('https://shipmore.example', 'admin-secret')
+        captured = {}
+
+        def fake_urlopen(request, timeout=30):
+            captured['body'] = json.loads(request.data.decode('utf-8'))
+            return FakeHTTPResponse('{"success":true}', status=200)
+
+        with patch('directory_admin_client.urlopen', side_effect=fake_urlopen):
+            result = client.update_directory(
+                'dir-reject-blank',
+                status='rejected',
+                rejected_reason='site unreachable x3',
+                remark='   ',
+            )
+
+        self.assertTrue(result['ok'])
+        self.assertEqual(
+            captured['body']['remark'],
+            'site unreachable x3',
+        )
+        self.assertEqual(
+            captured['body']['rejectedReason'],
+            'site unreachable x3',
+        )
+
+    def test_update_directory_non_rejected_does_not_mirror_reason_to_remark(self):
+        client = DirectoryAdminClient('https://shipmore.example', 'admin-secret')
+        captured = {}
+
+        def fake_urlopen(request, timeout=30):
+            captured['body'] = json.loads(request.data.decode('utf-8'))
+            return FakeHTTPResponse('{"success":true}', status=200)
+
+        with patch('directory_admin_client.urlopen', side_effect=fake_urlopen):
+            # rejectedReason without status=rejected must not invent remark.
+            result = client.update_directory(
+                'dir-active-reason',
+                status='active',
+                rejected_reason='should-not-become-remark',
+            )
+
+        self.assertTrue(result['ok'])
+        self.assertEqual(
+            captured['body'],
+            {
+                'directoryId': 'dir-active-reason',
+                'status': 'active',
+                'rejectedReason': 'should-not-become-remark',
+            },
+        )
+        self.assertNotIn('remark', captured['body'])
+
+        with patch('directory_admin_client.urlopen', side_effect=fake_urlopen):
+            # rejectedReason alone (no status) also must not mirror.
+            result2 = client.update_directory(
+                'dir-reason-only',
+                rejected_reason='reason-without-status',
+            )
+
+        self.assertTrue(result2['ok'])
+        self.assertEqual(
+            captured['body'],
+            {
+                'directoryId': 'dir-reason-only',
+                'rejectedReason': 'reason-without-status',
+            },
+        )
+        self.assertNotIn('remark', captured['body'])
+
+    def test_update_directory_requires_at_least_one_field_including_remark(self):
+        client = DirectoryAdminClient('https://shipmore.example', 'admin-secret')
+        with self.assertRaises(DirectoryAdminError) as ctx:
+            client.update_directory('dir-empty')
+        self.assertIn('remark', str(ctx.exception))
+        with self.assertRaises(DirectoryAdminError):
+            client.update_directory('dir-empty', remark='   ')
 
     def test_http_error_returns_status_only_note(self):
         client = DirectoryAdminClient('https://shipmore.example', 'admin-secret')
@@ -415,6 +576,32 @@ class DirectoryAdminClientTests(unittest.TestCase):
             ]
         )
         self.assertEqual(args2.command, 'admin-update-directory-status')
+        args3 = parser.parse_args(
+            [
+                'admin-update-directory',
+                '--directory-id',
+                'd1',
+                '--remark',
+                '人工备注',
+            ]
+        )
+        self.assertEqual(args3.remark, '人工备注')
+        args4 = parser.parse_args(
+            [
+                'admin-update-directory',
+                '--directory-id',
+                'd1',
+                '--status',
+                'rejected',
+                '--rejected-reason',
+                'gone',
+                '--remark',
+                '保留显式备注',
+            ]
+        )
+        self.assertEqual(args4.status, 'rejected')
+        self.assertEqual(args4.rejected_reason, 'gone')
+        self.assertEqual(args4.remark, '保留显式备注')
 
     def test_permanent_ineligible_requires_live_evidence(self):
         result = maybe_reject_permanent_ineligible(
@@ -451,6 +638,7 @@ class DirectoryAdminClientTests(unittest.TestCase):
                 'directoryId': 'dir-site-scope',
                 'status': 'rejected',
                 'rejectedReason': 'permanent_site_ineligible:local_business_only',
+                'remark': 'permanent_site_ineligible:local_business_only',
             },
         )
 
