@@ -4,7 +4,7 @@
 
 ## 1. Runtime 基线
 
-部署环境固定使用 `agent-browser 0.38.1`（见 `../runtime/agent-browser.version`）。该版本当前要求 Node.js >= 24。至少需要支持：
+部署环境固定使用 `agent-browser 0.45.1`（见 `../runtime/agent-browser.version`）。该版本当前要求 Node.js >= 22。至少需要支持：
 
 - named session；
 - `--restore`；
@@ -20,7 +20,7 @@
 生产安装：
 
 ~~~bash
-npm install -g agent-browser@0.38.1
+npm install -g agent-browser@0.45.1
 agent-browser install
 ~~~
 

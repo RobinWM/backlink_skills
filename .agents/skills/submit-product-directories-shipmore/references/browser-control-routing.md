@@ -73,7 +73,7 @@ agent-browser provider：
 
 agent-browser provider 还必须确认：
 
-- `agent-browser` 精确版本为 `0.38.1`，且 adapter `preflight` 通过；
+- `agent-browser` 精确版本为 `0.45.1`，且 adapter `preflight` 通过；
 - runtime 支持 named session、`--restore`、snapshot、标准表单交互、tabs、screenshot、Console 和 Network 诊断；
 - 当前 session 与 runItemId 对应；
 - 生产环境已设置 `AGENT_BROWSER_ENCRYPTION_KEY`、`AGENT_BROWSER_STATE_EXPIRE_DAYS=36500` 和 `SHIPMORE_TERMINAL_STATE_RETENTION_DAYS=7`；
@@ -82,7 +82,7 @@ agent-browser provider 还必须确认：
 - 当前租约仍归本 worker 所有；
 - 当前 tab 没有意外切换或恢复到无关页面。
 
-版本由 `runtime/agent-browser.version` 固定为 0.38.1。任何升级必须先修改 pin、跑 unit + E2E CI，并通过 Windows/Linux smoke 后再进入生产 worker。
+版本由 `runtime/agent-browser.version` 固定为 0.45.1。任何升级必须先修改 pin、跑 unit + E2E CI，并通过 Windows/Linux smoke 后再进入生产 worker。
 
 ego-browser provider 不复用本节的 agent-browser CLI contract；它必须遵循 `ego-browser-runtime.md`，并在每次可变动作前执行 provider-independent mutation guard。
 

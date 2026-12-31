@@ -95,7 +95,7 @@ SHIPMORE_DEBUG_IGNORE_HISTORY=0|1  # debug only; default 1
 - 运行 worker pool 时读取 [references/parallel-execution.md](references/parallel-execution.md)。
 - 处理生产边界或尚未解决的加固问题时读取 [references/production-hardening.md](references/production-hardening.md)。
 
-浏览器前置要求：先读取 [references/browser-control-routing.md](references/browser-control-routing.md)，随后按 provider 读取 [references/agent-browser-runtime.md](references/agent-browser-runtime.md)、[references/ego-browser-runtime.md](references/ego-browser-runtime.md) 或 [references/default-browser-runtime.md](references/default-browser-runtime.md)。claim 后先用 `scripts/browser_action_guard.py select --run-item-id <id> --provider <provider>` 锁定 provider。`ego-browser` 为默认 provider；`default` 表示使用当前 AI Agent 自带浏览器；`agent-browser` 可显式选择，仍固定为 0.38.1 并执行 adapter preflight。整个 Run Item 不得切换 provider，也不得转到 browser-harness、CUA、Playwright、Chrome DevTools MCP、Browser Use 或共享的人类 Chrome。账号类阻塞若需要换 provider，必须创建新的 Run / Run Item。
+浏览器前置要求：先读取 [references/browser-control-routing.md](references/browser-control-routing.md)，随后按 provider 读取 [references/agent-browser-runtime.md](references/agent-browser-runtime.md)、[references/ego-browser-runtime.md](references/ego-browser-runtime.md) 或 [references/default-browser-runtime.md](references/default-browser-runtime.md)。claim 后先用 `scripts/browser_action_guard.py select --run-item-id <id> --provider <provider>` 锁定 provider。`ego-browser` 为默认 provider；`default` 表示使用当前 AI Agent 自带浏览器；`agent-browser` 可显式选择，仍固定为 0.45.1 并执行 adapter preflight。整个 Run Item 不得切换 provider，也不得转到 browser-harness、CUA、Playwright、Chrome DevTools MCP、Browser Use 或共享的人类 Chrome。账号类阻塞若需要换 provider，必须创建新的 Run / Run Item。
 
 ## 事实来源规则
 
